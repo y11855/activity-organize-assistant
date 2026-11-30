@@ -5,7 +5,9 @@ import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.common.result.Result;
 import com.aiapp.activityassistant.dto.LogQuery;
 import com.aiapp.activityassistant.service.LogService;
+import com.aiapp.activityassistant.vo.LogBehaviorVO;
 import com.aiapp.activityassistant.vo.LogOverviewVO;
+import com.aiapp.activityassistant.vo.LogRecommendationVO;
 import com.aiapp.activityassistant.vo.SysLogVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -14,6 +16,7 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -46,6 +49,18 @@ public class LogController {
     @GetMapping("/modules")
     public Result<List<String>> modules() {
         return Result.success(logService.modules());
+    }
+
+    @Operation(summary = "行为分析：热门活动与活跃时段")
+    @GetMapping("/behavior")
+    public Result<LogBehaviorVO> behavior(@RequestParam(defaultValue = "7") int days) {
+        return Result.success(logService.behavior(days));
+    }
+
+    @Operation(summary = "相关推荐：看过该活动的用户还看过")
+    @GetMapping("/recommend")
+    public Result<LogRecommendationVO> recommend(@RequestParam Long activityId) {
+        return Result.success(logService.recommend(activityId));
     }
 
     @Operation(summary = "清空全部日志")

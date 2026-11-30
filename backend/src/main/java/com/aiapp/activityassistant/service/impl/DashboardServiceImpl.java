@@ -105,10 +105,10 @@ public class DashboardServiceImpl implements DashboardService {
                         .eq(QuestionnaireResponse::getStatus, 1));
         vo.setRegistrationTotal((long) responses.size());
 
-        // 3. 我活动下的任务完成率
-        List<TaskAssignment> tasks = activityIds.isEmpty() ? List.of()
-                : taskMapper.selectList(new LambdaQueryWrapper<TaskAssignment>()
-                        .in(TaskAssignment::getActivityId, activityIds));
+        // 3. 分配给我的任务完成率（个人视角，与下方“我的待办”口径一致）
+        // 注意：不能按“我创建的活动”统计，否则会漏掉别人活动里分配给我的任务
+        List<TaskAssignment> tasks = taskMapper.selectList(new LambdaQueryWrapper<TaskAssignment>()
+                .eq(TaskAssignment::getAssigneeId, userId));
         long completed = tasks.stream().filter(t -> Integer.valueOf(2).equals(t.getStatus())).count();
         vo.setTaskTotal((long) tasks.size());
         vo.setTaskCompleted(completed);

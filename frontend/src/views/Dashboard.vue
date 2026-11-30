@@ -40,7 +40,7 @@ const kpis = computed(() => {
       label: '任务完成率',
       value: Number(d?.taskCompletionRate ?? 0),
       unit: '%',
-      hint: `${Number(d?.taskCompleted ?? 0)} / ${Number(d?.taskTotal ?? 0)} 项任务`
+      hint: `分配给我的 ${Number(d?.taskCompleted ?? 0)} / ${Number(d?.taskTotal ?? 0)} 项任务`
     },
     {
       label: '我的待办',

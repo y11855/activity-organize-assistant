@@ -3,7 +3,9 @@ package com.aiapp.activityassistant.service;
 import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.dto.LogQuery;
 import com.aiapp.activityassistant.entity.SysLog;
+import com.aiapp.activityassistant.vo.LogBehaviorVO;
 import com.aiapp.activityassistant.vo.LogOverviewVO;
+import com.aiapp.activityassistant.vo.LogRecommendationVO;
 import com.aiapp.activityassistant.vo.SysLogVO;
 
 import java.util.List;
@@ -21,6 +23,12 @@ public interface LogService {
 
     /** 已产生日志的业务模块列表（筛选项） */
     List<String> modules();
+
+    /** 行为分析：热门活动 Top10 与活跃时段分布 */
+    LogBehaviorVO behavior(int days);
+
+    /** 相关推荐：看过目标活动的用户还看过哪些活动 */
+    LogRecommendationVO recommend(Long activityId);
 
     /** 清空全部日志 */
     void clear();

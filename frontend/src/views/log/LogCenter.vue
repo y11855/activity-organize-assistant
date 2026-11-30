@@ -1,27 +1,53 @@
 <!-- 日志中心：概览统计 + 操作/登录/接口/异常/审计日志查询，行展开查看请求与响应明细 -->
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { pageLogs, getLogOverview, listLogModules, clearLogs } from '@/api/log'
+import {
+  pageLogs,
+  getLogOverview,
+  listLogModules,
+  clearLogs,
+  getLogBehavior,
+  getLogRecommendation
+} from '@/api/log'
 import { useUserStore } from '@/stores'
-import type { LogOverviewVO, LogQuery, LogType, SysLogVO } from '@/types'
+import type {
+  LogBehaviorVO,
+  LogOverviewVO,
+  LogQuery,
+  LogRecommendationVO,
+  LogType,
+  SysLogVO
+} from '@/types'
 import { debounce, formatDate } from '@/utils'
 
 const userStore = useUserStore()
 /** 清空日志属于高危操作，仅 log:manage 可见 */
 const canManage = computed(() => userStore.hasPermission('log:manage'))
 
-/** Tab 定义：value 为空表示概览（不按类型过滤） */
-const TABS: { label: string; value: '' | LogType }[] = [
+/** Tab 值：空字符串表示概览；behavior/recommend 为分析型 Tab，不查分页列表 */
+type LogTab = '' | LogType | 'behavior' | 'recommend'
+
+/** Tab 定义：前六个是日志列表，后两个是分析与推荐 */
+const TABS: { label: string; value: LogTab }[] = [
   { label: '概览', value: '' },
   { label: '操作日志', value: 'operation' },
   { label: '登录日志', value: 'login' },
   { label: '接口调用', value: 'api' },
   { label: '异常日志', value: 'exception' },
-  { label: '审计日志', value: 'audit' }
+  { label: '审计日志', value: 'audit' },
+  { label: '行为分析', value: 'behavior' },
+  { label: '相关推荐', value: 'recommend' }
 ]
 
-const activeTab = ref<'' | LogType>('')
+const activeTab = ref<LogTab>('')
+/** 是否为日志列表类 Tab（需要展示筛选栏、表格与分页） */
+const isLogTab = computed(() => activeTab.value !== 'behavior' && activeTab.value !== 'recommend')
+/** 当前列表 Tab 对应的日志类型，避免把分析型 Tab 传给分页接口 */
+const currentLogType = computed<LogType | ''>(() =>
+  isLogTab.value ? (activeTab.value as LogType | '') : ''
+)
 const overview = ref<LogOverviewVO>({
   totalCalls: 0,
   todayCalls: 0,
@@ -41,6 +67,20 @@ const loading = ref(false)
 const keyword = ref('')
 const moduleFilter = ref('')
 const dateRange = ref<[string, string] | null>(null)
+
+// ===== 行为分析 =====
+const behaviorDays = ref(7)
+const behavior = ref<LogBehaviorVO>({ days: 7, hotActivities: [], activeHours: [] })
+const behaviorLoading = ref(false)
+const hotChartRef = ref<HTMLDivElement>()
+const hourChartRef = ref<HTMLDivElement>()
+let hotChart: echarts.ECharts | null = null
+let hourChart: echarts.ECharts | null = null
+
+// ===== 相关推荐 =====
+const activityIdInput = ref('')
+const recommend = ref<LogRecommendationVO | null>(null)
+const recommendLoading = ref(false)
 
 /** 统计卡片配置：颜色区分指标性质，数值实时取概览接口 */
 const stats = computed(() => [
@@ -67,7 +107,7 @@ async function loadList() {
     const query: LogQuery = {
       page: page.value,
       size: size.value,
-      logType: activeTab.value || undefined,
+      logType: currentLogType.value || undefined,
       module: moduleFilter.value || undefined,
       keyword: keyword.value.trim() || undefined
     }
@@ -83,9 +123,18 @@ async function loadList() {
   }
 }
 
-/** 切换 Tab：回到第一页并按类型重新查询 */
+/** 切换 Tab：列表类重新查询；分析类按需加载，离开行为分析时销毁图表 */
 function onTabChange() {
   page.value = 1
+  if (activeTab.value === 'behavior') {
+    loadBehavior()
+    return
+  }
+  disposeBehaviorCharts()
+  if (activeTab.value === 'recommend') {
+    // 推荐结果由用户输入活动 ID 后主动查询，切换时不自动请求
+    return
+  }
   loadList()
 }
 
@@ -102,9 +151,155 @@ function onReset() {
   onSearch()
 }
 
-/** 刷新统计、模块选项与列表 */
+/** 刷新统计、模块选项，以及当前 Tab 对应的数据 */
 async function refresh() {
-  await Promise.all([loadOverview(), loadModules(), loadList()])
+  await Promise.all([loadOverview(), loadModules()])
+  if (activeTab.value === 'behavior') {
+    await loadBehavior()
+  } else if (activeTab.value === 'recommend') {
+    if (activityIdInput.value.trim()) {
+      await queryRecommend()
+    }
+  } else {
+    await loadList()
+  }
+}
+
+// ===== 行为分析 =====
+
+/** 加载行为分析数据并渲染图表 */
+async function loadBehavior() {
+  behaviorLoading.value = true
+  try {
+    behavior.value = await getLogBehavior(behaviorDays.value)
+    await nextTick()
+    renderBehaviorCharts()
+  } finally {
+    behaviorLoading.value = false
+  }
+}
+
+/** 渲染热门活动柱状图与活跃时段折线图；没有热门活动时展示空状态 */
+function renderBehaviorCharts() {
+  if (!behavior.value.hotActivities.length) {
+    hotChart?.dispose()
+    hotChart = null
+  } else if (hotChartRef.value) {
+    hotChart = hotChart ?? echarts.init(hotChartRef.value)
+    // 横向柱状图从下往上绘制，反转一次让访问量最高的排在最上面
+    const items = [...behavior.value.hotActivities].reverse()
+    hotChart.setOption(
+      {
+        grid: { left: 130, right: 40, top: 16, bottom: 16 },
+        tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+        xAxis: {
+          type: 'value',
+          minInterval: 1,
+          axisLabel: { color: '#909399' },
+          splitLine: { lineStyle: { color: '#f0f2f5' } }
+        },
+        yAxis: {
+          type: 'category',
+          data: items.map((item) => item.activityName),
+          axisTick: { show: false },
+          axisLine: { lineStyle: { color: '#e4e7ed' } },
+          axisLabel: { color: '#606266', width: 110, overflow: 'truncate' }
+        },
+        series: [
+          {
+            name: '访问次数',
+            type: 'bar',
+            barWidth: 14,
+            data: items.map((item) => item.visitCount),
+            itemStyle: { color: '#6d84a8', borderRadius: [0, 4, 4, 0] },
+            label: { show: true, position: 'right', color: '#606266' }
+          }
+        ]
+      },
+      true
+    )
+    hotChart.resize()
+  }
+
+  if (hourChartRef.value) {
+    hourChart = hourChart ?? echarts.init(hourChartRef.value)
+    hourChart.setOption(
+      {
+        grid: { left: 40, right: 24, top: 24, bottom: 30 },
+        tooltip: { trigger: 'axis' },
+        xAxis: {
+          type: 'category',
+          boundaryGap: false,
+          data: behavior.value.activeHours.map((item) => `${item.hour}时`),
+          axisLabel: { color: '#909399', interval: 3 },
+          axisLine: { lineStyle: { color: '#e4e7ed' } }
+        },
+        yAxis: {
+          type: 'value',
+          minInterval: 1,
+          axisLabel: { color: '#909399' },
+          splitLine: { lineStyle: { color: '#f0f2f5' } }
+        },
+        series: [
+          {
+            name: '日志条数',
+            type: 'line',
+            smooth: true,
+            symbolSize: 6,
+            data: behavior.value.activeHours.map((item) => item.total),
+            lineStyle: { width: 3, color: '#6d84a8' },
+            itemStyle: { color: '#6d84a8' },
+            areaStyle: {
+              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: 'rgba(109, 132, 168, .28)' },
+                { offset: 1, color: 'rgba(109, 132, 168, 0)' }
+              ])
+            }
+          }
+        ]
+      },
+      true
+    )
+    hourChart.resize()
+  }
+}
+
+/** 销毁图表实例，避免切换 Tab 后残留 canvas */
+function disposeBehaviorCharts() {
+  hotChart?.dispose()
+  hourChart?.dispose()
+  hotChart = null
+  hourChart = null
+}
+
+// ===== 相关推荐 =====
+
+/** 查询相关推荐：校验活动 ID 后请求共访聚合接口 */
+async function queryRecommend() {
+  const activityId = activityIdInput.value.trim()
+  if (!activityId) {
+    ElMessage.warning('请输入活动 ID')
+    return
+  }
+  if (!/^\d+$/.test(activityId)) {
+    ElMessage.warning('活动 ID 格式不正确')
+    return
+  }
+  recommendLoading.value = true
+  try {
+    recommend.value = await getLogRecommendation(activityId)
+  } catch {
+    // 活动不存在等错误由请求拦截器统一提示
+    recommend.value = null
+  } finally {
+    recommendLoading.value = false
+  }
+}
+
+/** 窗口尺寸变化时重绘图表 */
+function resizeCharts() {
+  hotChart?.resize()
+  hourChart?.resize()
 }
 
 /** 清空全部日志（后端会保留本次清空操作的审计记录） */
@@ -143,7 +338,15 @@ function isSlow(duration?: number) {
   return (duration ?? 0) >= 1000
 }
 
-onMounted(refresh)
+onMounted(() => {
+  refresh()
+  window.addEventListener('resize', resizeCharts)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', resizeCharts)
+  disposeBehaviorCharts()
+})
 </script>
 
 <template>
@@ -196,8 +399,8 @@ onMounted(refresh)
       </el-radio-group>
     </div>
 
-    <!-- 筛选栏 -->
-    <div class="log__filters">
+    <!-- 筛选栏（仅日志列表 Tab 显示） -->
+    <div v-if="isLogTab" class="log__filters">
       <el-select v-model="moduleFilter" placeholder="全部模块" clearable style="width: 140px">
         <el-option v-for="m in modules" :key="m" :label="m" :value="m" />
       </el-select>
@@ -221,7 +424,7 @@ onMounted(refresh)
     </div>
 
     <!-- 日志表格：展开行查看请求参数、响应与异常 -->
-    <el-table :data="list" v-loading="loading" border>
+    <el-table v-if="isLogTab" :data="list" v-loading="loading" border>
       <el-table-column type="expand" width="40">
         <template #default="{ row }">
           <div class="log__detail">
@@ -266,6 +469,19 @@ onMounted(refresh)
           </el-tag>
         </template>
       </el-table-column>
+      <!-- 登录日志专属：失败原因取自响应体 message，便于定位密码错误、账号禁用等 -->
+      <el-table-column v-if="activeTab === 'login'" label="失败原因" min-width="200">
+        <template #default="{ row }">
+          <el-tooltip
+            v-if="row.success === 0 && row.errorMsg"
+            :content="row.errorMsg"
+            placement="top"
+          >
+            <span class="log__error log__ellipsis">{{ row.errorMsg }}</span>
+          </el-tooltip>
+          <span v-else class="log__muted">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="耗时" width="100" align="right">
         <template #default="{ row }">
           <span :class="{ 'log__slow': isSlow(row.duration) }">{{ row.duration ?? 0 }} ms</span>
@@ -284,7 +500,7 @@ onMounted(refresh)
       </template>
     </el-table>
 
-    <div v-if="total > 0" class="list-pagination">
+    <div v-if="isLogTab && total > 0" class="list-pagination">
       <el-pagination
         v-model:current-page="page"
         v-model:page-size="size"
@@ -294,6 +510,66 @@ onMounted(refresh)
         @change="loadList"
       />
     </div>
+
+    <!-- 行为分析：热门活动 Top10 + 活跃时段分布 -->
+    <template v-if="activeTab === 'behavior'">
+      <div class="log__analysis-toolbar">
+        <span class="log__muted">统计范围</span>
+        <el-select v-model="behaviorDays" style="width: 120px">
+          <el-option label="近 7 天" :value="7" />
+          <el-option label="近 30 天" :value="30" />
+          <el-option label="近 90 天" :value="90" />
+        </el-select>
+        <el-button type="primary" :loading="behaviorLoading" @click="loadBehavior">查询</el-button>
+      </div>
+      <div class="log__charts">
+        <section class="log__panel">
+          <h3>热门活动 Top10</h3>
+          <p class="log__muted">按日志中活动详情接口（GET /activities/{id}）的访问次数统计</p>
+          <div v-if="behavior.hotActivities.length" ref="hotChartRef" class="log__chart" />
+          <el-empty v-else description="暂无活动访问记录" />
+        </section>
+        <section class="log__panel">
+          <h3>活跃时段分布</h3>
+          <p class="log__muted">近 {{ behavior.days }} 天 · 按小时统计日志条数</p>
+          <div ref="hourChartRef" class="log__chart" />
+        </section>
+      </div>
+    </template>
+
+    <!-- 相关推荐：基于共同访问的规则版推荐 -->
+    <section v-if="activeTab === 'recommend'" class="log__panel log__recommend">
+      <h3>「看过这个活动的人也看过」</h3>
+      <p class="log__muted">
+        基于近 30 天日志中相同用户对活动详情的访问记录聚合，规则版推荐（非机器学习）。
+      </p>
+      <div class="log__recommend-query">
+        <el-input
+          v-model="activityIdInput"
+          placeholder="请输入活动 ID"
+          clearable
+          style="width: 220px"
+          @keyup.enter="queryRecommend"
+        />
+        <el-button type="primary" :loading="recommendLoading" @click="queryRecommend">
+          查询
+        </el-button>
+      </div>
+      <template v-if="recommend">
+        <div class="log__recommend-target">
+          目标活动：{{ recommend.activityName }}（#{{ recommend.activityId }}）
+        </div>
+        <el-table :data="recommend.items" border>
+          <el-table-column type="index" label="排名" width="70" />
+          <el-table-column prop="activityName" label="活动" min-width="240" />
+          <el-table-column prop="coViewCount" label="共同访问人数" width="140" align="right" />
+          <template #empty>
+            <el-empty description="暂无共同访问数据，可先浏览多个活动详情再试" />
+          </template>
+        </el-table>
+      </template>
+      <el-empty v-else description="输入活动 ID 查询相关推荐" />
+    </section>
   </el-card>
 </template>
 
@@ -431,6 +707,12 @@ onMounted(refresh)
 
   &__tabs {
     margin: 16px 0 12px;
+
+    // 8 个 Tab 在窄屏下自动换行，避免横向溢出
+    :deep(.el-radio-group) {
+      flex-wrap: wrap;
+      row-gap: 8px;
+    }
   }
 
   &__filters {
@@ -459,6 +741,62 @@ onMounted(refresh)
   &__slow {
     color: #c98a3c;
     font-weight: 600;
+  }
+
+  &__error {
+    color: #c45656;
+  }
+
+  &__analysis-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  &__charts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  &__panel {
+    padding: 16px;
+    border: 1px solid #ebeef5;
+    border-radius: 8px;
+    background: #fbfcfd;
+
+    h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: #303133;
+    }
+
+    p {
+      margin: 6px 0 10px;
+    }
+  }
+
+  &__chart {
+    height: 320px;
+  }
+
+  &__recommend {
+    margin-top: 4px;
+  }
+
+  &__recommend-query {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 16px;
+  }
+
+  &__recommend-target {
+    margin-bottom: 10px;
+    font-size: 13px;
+    color: #606266;
   }
 
   &__detail {
@@ -504,6 +842,12 @@ onMounted(refresh)
 @media (max-width: 1400px) {
   .log__stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1200px) {
+  .log__charts {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

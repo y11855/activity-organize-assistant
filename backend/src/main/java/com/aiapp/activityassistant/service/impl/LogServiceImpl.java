@@ -1,28 +1,46 @@
 package com.aiapp.activityassistant.service.impl;
 
+import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.PageVO;
+import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.dto.LogQuery;
+import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.SysLog;
+import com.aiapp.activityassistant.mapper.ActivityMapper;
 import com.aiapp.activityassistant.mapper.SysLogMapper;
 import com.aiapp.activityassistant.service.LogService;
+import com.aiapp.activityassistant.vo.LogBehaviorVO;
 import com.aiapp.activityassistant.vo.LogOverviewVO;
+import com.aiapp.activityassistant.vo.LogRecommendationVO;
 import com.aiapp.activityassistant.vo.SysLogVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 /**
- * 业务实现：系统日志的写入、分页查询、概览统计与清空。
+ * 业务实现：系统日志的写入、分页查询、概览统计、行为分析与清空。
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements LogService {
+
+    /** 行为分析允许的最大统计天数，避免一次扫描过多日志 */
+    private static final int MAX_BEHAVIOR_DAYS = 90;
+    /** 相关推荐使用的统计窗口（天） */
+    private static final int RECOMMEND_DAYS = 30;
+
+    private final ActivityMapper activityMapper;
 
     @Override
     @Async
@@ -64,6 +82,48 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
     @Override
     public List<String> modules() {
         return baseMapper.selectModules();
+    }
+
+    @Override
+    public LogBehaviorVO behavior(int days) {
+        // 参数边界收敛：至少 1 天，最多 90 天
+        int range = Math.max(1, Math.min(days, MAX_BEHAVIOR_DAYS));
+        LogBehaviorVO vo = new LogBehaviorVO();
+        vo.setDays(range);
+
+        List<LogBehaviorVO.HotActivity> hotActivities = baseMapper.selectHotActivities(range);
+        vo.setHotActivities(hotActivities == null ? List.of() : hotActivities);
+
+        // 数据库只返回有日志的小时，这里补全 0-23 点，前端折线图不会出现断点
+        Map<Integer, Integer> byHour = baseMapper.selectActiveHours(range).stream()
+                .filter(item -> item.getHour() != null)
+                .collect(Collectors.toMap(LogBehaviorVO.ActiveHour::getHour,
+                        item -> item.getTotal() == null ? 0 : item.getTotal(), Integer::sum));
+        vo.setActiveHours(IntStream.range(0, 24)
+                .mapToObj(hour -> {
+                    LogBehaviorVO.ActiveHour item = new LogBehaviorVO.ActiveHour();
+                    item.setHour(hour);
+                    item.setTotal(byHour.getOrDefault(hour, 0));
+                    return item;
+                })
+                .toList());
+        return vo;
+    }
+
+    @Override
+    public LogRecommendationVO recommend(Long activityId) {
+        Activity activity = activityMapper.selectById(activityId);
+        if (activity == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND, "活动不存在");
+        }
+        LogRecommendationVO vo = new LogRecommendationVO();
+        vo.setActivityId(activity.getId());
+        vo.setActivityName(activity.getTitle());
+        // 活动详情接口固定为 /activities/{id}，直接作为日志中的匹配路径
+        List<LogRecommendationVO.RelatedActivity> items =
+                baseMapper.selectRelatedActivities("/activities/" + activityId, RECOMMEND_DAYS);
+        vo.setItems(items == null ? List.of() : items);
+        return vo;
     }
 
     @Override

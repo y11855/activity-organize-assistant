@@ -445,3 +445,37 @@ export interface LogQuery extends PageQuery {
   /** yyyy-MM-dd HH:mm:ss */
   endTime?: string
 }
+
+/** 日志行为分析：热门活动条目 */
+export interface LogHotActivityVO {
+  activityId: string
+  activityName: string
+  visitCount: number
+}
+
+/** 日志行为分析：小时活跃度 */
+export interface LogActiveHourVO {
+  hour: number
+  total: number
+}
+
+/** 日志行为分析结果 */
+export interface LogBehaviorVO {
+  days: number
+  hotActivities: LogHotActivityVO[]
+  activeHours: LogActiveHourVO[]
+}
+
+/** 日志相关推荐：推荐活动条目 */
+export interface LogRelatedActivityVO {
+  activityId: string
+  activityName: string
+  coViewCount: number
+}
+
+/** 日志相关推荐结果 */
+export interface LogRecommendationVO {
+  activityId: string
+  activityName: string
+  items: LogRelatedActivityVO[]
+}
