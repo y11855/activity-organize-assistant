@@ -49,7 +49,8 @@ const LOADERS: Record<
 }
 
 const router = useRouter()
-const size = 10
+// 卡片列表默认每页 20 条，避免少量数据就翻页；用户仍可切换 10 / 20 / 40
+const size = ref(20)
 const activeTab = ref<TabKey>('all')
 
 /** 每个 tab 独立维护列表与分页，切换 tab 时不互相覆盖 */
@@ -68,7 +69,7 @@ async function loadTab(key: TabKey) {
   const state = tabStates[key]
   state.loading = true
   try {
-    const res = await LOADERS[key]({ page: state.page, size })
+    const res = await LOADERS[key]({ page: state.page, size: size.value })
     state.list = res.records
     state.total = res.total
     state.loaded = true
@@ -83,6 +84,12 @@ function onTabChange(value: string | number | boolean | undefined) {
   if (key && !tabStates[key].loaded) {
     loadTab(key)
   }
+}
+
+/** 页码或每页条数变化后重新加载当前 Tab */
+function onPageChange(page: number) {
+  current.value.page = page
+  loadTab(activeTab.value)
 }
 
 const dialogVisible = ref(false)
@@ -271,10 +278,11 @@ onMounted(() => {
     <div v-if="current.total > 0" class="list-pagination">
       <el-pagination
         v-model:current-page="current.page"
-        :page-size="size"
+        v-model:page-size="size"
         :total="current.total"
-        layout="total, prev, pager, next"
-        @change="loadTab(activeTab)"
+        :page-sizes="[10, 20, 40]"
+        layout="total, sizes, prev, pager, next"
+        @change="onPageChange"
       />
     </div>
 

@@ -465,16 +465,18 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                         .last("limit 3"));
         Set<Long> registeredIds = registeredQuestionnaireIds(userId);
         if (interests.isEmpty()) {
-            // 冷启动：当前用户还没有行为数据，按最新发布回退推荐，避免推荐位空白
-            List<Questionnaire> latest = list(new LambdaQueryWrapper<Questionnaire>()
-                    .eq(Questionnaire::getStatus, 1)
-                    .eq(Questionnaire::getType, 1)
-                    .orderByDesc(Questionnaire::getCreateTime));
-            return slice(latest.stream().filter(q -> !registeredIds.contains(q.getId())).toList(), query);
+            // 冷启动不做“最新发布”全量兜底：否则推荐结果会与「全部已发布」完全重合，失去推荐意义
+            return PageVO.of(new ArrayList<>(), 0L, query.getPage(), query.getSize());
         }
         List<String> tags = interests.stream().map(UserRecommendation::getTag).toList();
+        // 只推荐别人创建的、仍在执行中且未到结束时间的活动，避免推荐自己的活动或已结束活动
+        LocalDateTime now = LocalDateTime.now();
         List<Activity> matchedActivities = activityService.list(
-                new LambdaQueryWrapper<Activity>().in(Activity::getTag, tags));
+                new LambdaQueryWrapper<Activity>()
+                        .in(Activity::getTag, tags)
+                        .ne(Activity::getCreatorId, userId)
+                        .eq(Activity::getStatus, 2)
+                        .and(w -> w.isNull(Activity::getEndTime).or().gt(Activity::getEndTime, now)));
         if (matchedActivities.isEmpty()) {
             return PageVO.of(new ArrayList<>(), 0L, query.getPage(), query.getSize());
         }
