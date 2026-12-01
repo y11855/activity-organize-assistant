@@ -18,6 +18,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * 日志采集拦截器：记录每次接口调用的用户、路径、参数、响应、耗时与结果。
@@ -59,6 +60,55 @@ public class LogInterceptor implements HandlerInterceptor {
             Map.entry("files", "文件"),
             Map.entry("behavior", "行为采集"),
             Map.entry("chat", "聊天"));
+
+    /**
+     * 精确路径 → 更细的模块名。
+     *
+     * <p>路径首段只能区分“活动/问卷”等大模块，无法区分“我的参与”“我的活动”这类页面。
+     * 这里把常用页面级接口单独列出，其余路径继续走首段映射兜底。</p>
+     */
+    private static final Map<String, String> EXACT_MODULE_NAMES = Map.ofEntries(
+            Map.entry("/activities/mine", "我的活动"),
+            Map.entry("/activities/participated", "我的参与"),
+            Map.entry("/questionnaires/published", "报名问卷"),
+            Map.entry("/questionnaires/recommended", "为你推荐"),
+            Map.entry("/questionnaires/registered", "我报名的"),
+            Map.entry("/questionnaires/liked", "我点赞的"),
+            Map.entry("/questionnaires/mine", "我发布的"),
+            Map.entry("/tasks/mine", "我的任务"),
+            Map.entry("/reminders/my", "我的提醒"),
+            Map.entry("/messages/unread-count", "未读消息"),
+            Map.entry("/logs/overview", "日志概览"),
+            Map.entry("/logs/behavior", "行为分析"),
+            Map.entry("/logs/recommend", "相关推荐"),
+            Map.entry("/dashboard/overview", "数据大屏"),
+            Map.entry("/auth/login", "登录"),
+            Map.entry("/auth/login-by-email-code", "登录"),
+            Map.entry("/auth/captcha", "登录"),
+            Map.entry("/auth/current", "登录态"),
+            Map.entry("/admin/users", "用户管理"),
+            Map.entry("/admin/roles", "角色权限"));
+
+    /**
+     * 带路径参数的接口 → 细化模块名，按顺序匹配，越具体越靠前。
+     */
+    private static final List<Map.Entry<Pattern, String>> REGEX_MODULE_RULES = List.of(
+            Map.entry(Pattern.compile("^/activities/\\d+/event-logs$"), "活动动态"),
+            Map.entry(Pattern.compile("^/activities/\\d+/files$"), "活动资料"),
+            Map.entry(Pattern.compile("^/activities/\\d+/registration$"), "报名看板"),
+            Map.entry(Pattern.compile("^/activities/\\d+/generate$"), "AI 策划"),
+            Map.entry(Pattern.compile("^/activities/\\d+/(draft|publish|review|confirm-tasks|cancel)$"), "活动策划"),
+            Map.entry(Pattern.compile("^/activities/\\d+/messages$"), "活动群聊"),
+            Map.entry(Pattern.compile("^/activities/\\d+$"), "活动详情"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/like$"), "点赞"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/responses/export$"), "答卷导出"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/responses$"), "报名答卷"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/statistics$"), "报名统计"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/publish$"), "问卷发布"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+/close$"), "问卷截止"),
+            Map.entry(Pattern.compile("^/questionnaires/\\d+$"), "问卷详情"),
+            Map.entry(Pattern.compile("^/admin/users/.*$"), "用户管理"),
+            Map.entry(Pattern.compile("^/admin/roles/.*$"), "角色权限"));
 
     private final LogService logService;
     private final ObjectMapper objectMapper;
@@ -208,9 +258,24 @@ public class LogInterceptor implements HandlerInterceptor {
         return IGNORED_PREFIXES.stream().noneMatch(path::startsWith);
     }
 
-    /** 路径首段映射业务模块 */
+    /** 解析业务模块：先精确匹配页面级路径，再匹配带 ID 的接口，最后回退到首段映射 */
     private String resolveModule(String path) {
-        String[] segments = path.split("/");
+        // 去掉末尾斜杠，避免 /activities/mine/ 这类路径匹配不到
+        String normalized = path.length() > 1 && path.endsWith("/")
+                ? path.substring(0, path.length() - 1)
+                : path;
+
+        String exact = EXACT_MODULE_NAMES.get(normalized);
+        if (exact != null) {
+            return exact;
+        }
+        for (Map.Entry<Pattern, String> rule : REGEX_MODULE_RULES) {
+            if (rule.getKey().matcher(normalized).matches()) {
+                return rule.getValue();
+            }
+        }
+
+        String[] segments = normalized.split("/");
         String first = segments.length > 1 ? segments[1] : "";
         return MODULE_NAMES.getOrDefault(first, "其他");
     }
