@@ -525,7 +525,7 @@ onUnmounted(() => {
       <div class="log__charts">
         <section class="log__panel">
           <h3>热门活动 Top10</h3>
-          <p class="log__muted">按日志中活动详情接口（GET /activities/{id}）的访问次数统计</p>
+          <p class="log__muted">按日志中活动详情页与报名问卷页的访问次数统计</p>
           <div v-if="behavior.hotActivities.length" ref="hotChartRef" class="log__chart" />
           <el-empty v-else description="暂无活动访问记录" />
         </section>
@@ -541,7 +541,7 @@ onUnmounted(() => {
     <section v-if="activeTab === 'recommend'" class="log__panel log__recommend">
       <h3>「看过这个活动的人也看过」</h3>
       <p class="log__muted">
-        基于近 30 天日志中相同用户对活动详情的访问记录聚合，规则版推荐（非机器学习）。
+        基于近 30 天日志中相同用户对活动详情页与报名问卷页的访问记录聚合，规则版推荐（非机器学习）。
       </p>
       <div class="log__recommend-query">
         <el-input

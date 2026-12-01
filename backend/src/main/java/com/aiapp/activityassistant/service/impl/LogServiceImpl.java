@@ -119,9 +119,9 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
         LogRecommendationVO vo = new LogRecommendationVO();
         vo.setActivityId(activity.getId());
         vo.setActivityName(activity.getTitle());
-        // 活动详情接口固定为 /activities/{id}，直接作为日志中的匹配路径
+        // 活动详情与报名问卷页在 SQL 中已统一归一为活动 ID，这里直接按活动 ID 查询
         List<LogRecommendationVO.RelatedActivity> items =
-                baseMapper.selectRelatedActivities("/activities/" + activityId, RECOMMEND_DAYS);
+                baseMapper.selectRelatedActivities(activityId, RECOMMEND_DAYS);
         vo.setItems(items == null ? List.of() : items);
         return vo;
     }
