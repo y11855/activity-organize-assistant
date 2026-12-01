@@ -1,6 +1,6 @@
 <!-- 日志中心：概览统计 + 操作/登录/接口/异常/审计日志查询，行展开查看请求与响应明细 -->
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import * as echarts from 'echarts'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -41,7 +41,54 @@ const TABS: { label: string; value: LogTab }[] = [
   { label: '相关推荐', value: 'recommend' }
 ]
 
-const activeTab = ref<LogTab>('')
+/** 筛选条件持久化 key：刷新页面、重新进入后恢复上次的选择 */
+const FILTER_STORAGE_KEY = 'activity:log-center:filters'
+const VALID_TABS = new Set<LogTab>(TABS.map((tab) => tab.value))
+const VALID_BEHAVIOR_DAYS = new Set([7, 30, 90])
+
+/** 需要记忆的筛选项：Tab、模块、关键字、日期范围、分析天数、推荐活动 ID */
+interface SavedLogFilters {
+  activeTab: LogTab
+  keyword: string
+  moduleFilter: string
+  dateRange: [string, string] | null
+  behaviorDays: number
+  activityIdInput: string
+}
+
+/** 读取本地缓存的筛选条件，并做基础类型校验，避免脏数据导致页面异常 */
+function readSavedFilters(): Partial<SavedLogFilters> {
+  try {
+    const raw = localStorage.getItem(FILTER_STORAGE_KEY)
+    if (!raw) return {}
+    const data = JSON.parse(raw) as Partial<SavedLogFilters>
+    const saved: Partial<SavedLogFilters> = {}
+    if (typeof data.activeTab === 'string' && VALID_TABS.has(data.activeTab)) {
+      saved.activeTab = data.activeTab
+    }
+    if (typeof data.keyword === 'string') saved.keyword = data.keyword
+    if (typeof data.moduleFilter === 'string') saved.moduleFilter = data.moduleFilter
+    if (
+      Array.isArray(data.dateRange) &&
+      data.dateRange.length === 2 &&
+      data.dateRange.every((item) => typeof item === 'string')
+    ) {
+      saved.dateRange = data.dateRange as [string, string]
+    }
+    if (typeof data.behaviorDays === 'number' && VALID_BEHAVIOR_DAYS.has(data.behaviorDays)) {
+      saved.behaviorDays = data.behaviorDays
+    }
+    if (typeof data.activityIdInput === 'string') saved.activityIdInput = data.activityIdInput
+    return saved
+  } catch {
+    // 本地存储不可用或内容损坏时，忽略缓存并使用默认筛选条件
+    return {}
+  }
+}
+
+const savedFilters = readSavedFilters()
+
+const activeTab = ref<LogTab>(savedFilters.activeTab ?? '')
 /** 是否为日志列表类 Tab（需要展示筛选栏、表格与分页） */
 const isLogTab = computed(() => activeTab.value !== 'behavior' && activeTab.value !== 'recommend')
 /** 当前列表 Tab 对应的日志类型，避免把分析型 Tab 传给分页接口 */
@@ -64,12 +111,12 @@ const size = ref(10)
 const loading = ref(false)
 
 // ===== 筛选条件 =====
-const keyword = ref('')
-const moduleFilter = ref('')
-const dateRange = ref<[string, string] | null>(null)
+const keyword = ref(savedFilters.keyword ?? '')
+const moduleFilter = ref(savedFilters.moduleFilter ?? '')
+const dateRange = ref<[string, string] | null>(savedFilters.dateRange ?? null)
 
 // ===== 行为分析 =====
-const behaviorDays = ref(7)
+const behaviorDays = ref(savedFilters.behaviorDays ?? 7)
 const behavior = ref<LogBehaviorVO>({ days: 7, hotActivities: [], activeHours: [] })
 const behaviorLoading = ref(false)
 const hotChartRef = ref<HTMLDivElement>()
@@ -78,9 +125,30 @@ let hotChart: echarts.ECharts | null = null
 let hourChart: echarts.ECharts | null = null
 
 // ===== 相关推荐 =====
-const activityIdInput = ref('')
+const activityIdInput = ref(savedFilters.activityIdInput ?? '')
 const recommend = ref<LogRecommendationVO | null>(null)
 const recommendLoading = ref(false)
+
+// 任一筛选项变化时写入 localStorage，刷新或重新进入页面后自动恢复
+watch(
+  [activeTab, keyword, moduleFilter, dateRange, behaviorDays, activityIdInput],
+  () => {
+    const payload: SavedLogFilters = {
+      activeTab: activeTab.value,
+      keyword: keyword.value,
+      moduleFilter: moduleFilter.value,
+      dateRange: dateRange.value,
+      behaviorDays: behaviorDays.value,
+      activityIdInput: activityIdInput.value
+    }
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+      // 隐私模式或存储已满时静默失败，不影响日志查询
+    }
+  },
+  { deep: true }
+)
 
 /** 统计卡片配置：颜色区分指标性质，数值实时取概览接口 */
 const stats = computed(() => [
