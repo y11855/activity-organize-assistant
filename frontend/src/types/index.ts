@@ -178,6 +178,10 @@ export interface MessageVO {
   id: string
   userid: string
   title: string
+  /** 消息类型编码 */
+  msgType?: string
+  /** 消息类型名称，由后端返回 */
+  typeLabel?: string
   content?: string
   activityId?: string
   readStatus: number

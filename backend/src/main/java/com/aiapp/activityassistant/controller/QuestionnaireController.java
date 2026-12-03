@@ -113,6 +113,7 @@ public class QuestionnaireController {
 
     @Operation(summary = "点赞问卷")
     @PostMapping("/{id}/like")
+    // 防止重复提交点赞请求
     @Idempotent(prefix = "questionnaire:like", ttl = 2)
     public Result<Void> like(@PathVariable Long id) {
         questionnaireService.like(id);

@@ -4,6 +4,7 @@ import cn.hutool.core.util.IdUtil;
 import cn.hutool.json.JSONObject;
 import cn.hutool.json.JSONUtil;
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.dto.ChunkInitDTO;
@@ -399,7 +400,8 @@ public class FileServiceImpl implements FileService {
                 + "\n请前往活动详情「活动文件」查看或下载。";
         for (Long userId : targets) {
             try {
-                messageService.send(userId, "活动文件上传提醒：" + activity.getTitle(), content, activity.getId());
+                messageService.send(userId, "活动文件上传提醒：" + activity.getTitle(), content, activity.getId(),
+                        MessageType.FILE_UPLOAD);
             } catch (Exception e) {
                 log.warn("[资料上传] 通知成员失败 userId={}", userId, e);
             }

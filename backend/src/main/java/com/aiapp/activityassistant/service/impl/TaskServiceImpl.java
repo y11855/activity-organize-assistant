@@ -2,6 +2,7 @@ package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.common.dto.PageQuery;
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
 import com.aiapp.activityassistant.common.mq.ActivityEventType;
@@ -174,7 +175,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
                         "你在活动「" + titleMap.getOrDefault(task.getActivityId(), "") + "」中的任务「"
                                 + task.getTitle() + "」将于 " + task.getDeadline().format(DEADLINE_FORMAT)
                                 + " 截止，请尽快完成。",
-                        task.getActivityId());
+                        task.getActivityId(), MessageType.TASK_ASSIGNED);
                 task.setDeadlineReminded(1);
                 updateById(task);
                 reminded++;

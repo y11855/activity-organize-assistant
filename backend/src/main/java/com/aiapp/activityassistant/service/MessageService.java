@@ -1,5 +1,6 @@
 package com.aiapp.activityassistant.service;
 
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.entity.Message;
 import com.aiapp.activityassistant.vo.MessageVO;
 import com.baomidou.mybatisplus.extension.service.IService;
@@ -12,9 +13,24 @@ import java.util.List;
 public interface MessageService extends IService<Message> {
 
     /**
-     * 发送消息给指定用户
+     * 发送系统类型的站内消息，保留给不关心类型的调用方。
      */
     void send(Long userId, String title, String content, Long activityId);
+
+    /**
+     * 发送指定类型的站内消息。
+     *
+     * @param type 消息类型，为空时按系统通知处理
+     */
+    void send(Long userId, String title, String content, Long activityId, MessageType type);
+
+    /**
+     * 发送活动讨论未读提醒。
+     * 同一活动已存在未读讨论通知时不重复发送，避免一条聊天消息刷一条通知。
+     * 用户读完后再有新消息，才会生成下一条提醒。
+     */
+    void sendDiscussionNotice(Long userId, Long activityId, String activityTitle,
+                              String senderName, String content);
 
     /**
      * 我的消息列表（新到旧）

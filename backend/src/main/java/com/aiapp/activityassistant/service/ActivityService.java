@@ -43,6 +43,12 @@ public interface ActivityService extends IService<Activity> {
     void checkAccess(Long activityId);
 
     /**
+     * 查询活动全部参与成员：创建人 + 勾选成员，按 ID 去重。
+     * 供站内通知等场景使用。
+     */
+    List<Long> listMemberIds(Long activityId);
+
+    /**
      * 触发 AI 生成活动内容草稿（异步），状态由草稿 → 策划中
      *
      * @param options 发起人勾选的生成项

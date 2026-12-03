@@ -287,10 +287,13 @@ onUnmounted(() => {
         @click="onReadMessage(msg)"
       >
         <div class="msg__title">
-          <el-badge v-if="msg.readStatus === 0" is-dot>
-            <span>{{ msg.title }}</span>
-          </el-badge>
-          <span v-else>{{ msg.title }}</span>
+          <div class="msg__title-left">
+            <el-tag size="small" effect="plain">{{ msg.typeLabel || '系统通知' }}</el-tag>
+            <el-badge v-if="msg.readStatus === 0" is-dot>
+              <span>{{ msg.title }}</span>
+            </el-badge>
+            <span v-else>{{ msg.title }}</span>
+          </div>
           <span class="msg__time">{{ formatDate(msg.createTime) }}</span>
         </div>
         <div class="msg__content">{{ msg.content }}</div>
@@ -424,8 +427,24 @@ onUnmounted(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
     font-weight: 600;
     margin-bottom: 6px;
+  }
+
+  &__title-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+
+    /* 标题过长时省略，避免把右侧时间挤出容器 */
+    > span,
+    :deep(.el-badge) {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   &__time {

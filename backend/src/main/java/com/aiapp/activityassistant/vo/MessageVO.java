@@ -21,7 +21,13 @@ public class MessageVO {
     @Schema(description = "消息标题")
     private String title;
 
-    @Schema(description = "消息内容")
+    @Schema(description = "消息类型编码")
+    private String msgType;
+
+    @Schema(description = "消息类型名称，前端直接展示")
+    private String typeLabel;
+
+    @Schema(description = "消息内容（纯文本）")
     private String content;
 
     @Schema(description = "关联活动 ID")

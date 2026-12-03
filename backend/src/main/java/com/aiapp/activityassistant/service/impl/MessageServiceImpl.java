@@ -1,6 +1,7 @@
 package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.entity.Message;
@@ -22,13 +23,40 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
 
     @Override
     public void send(Long userId, String title, String content, Long activityId) {
+        send(userId, title, content, activityId, MessageType.SYSTEM);
+    }
+
+    @Override
+    public void send(Long userId, String title, String content, Long activityId, MessageType type) {
         Message message = new Message();
         message.setUserId(userId);
         message.setTitle(title);
+        message.setMsgType((type == null ? MessageType.SYSTEM : type).getCode());
         message.setContent(content);
         message.setActivityId(activityId);
         message.setReadStatus(0);
         save(message);
+    }
+
+    @Override
+    public void sendDiscussionNotice(Long userId, Long activityId, String activityTitle,
+                                     String senderName, String content) {
+        // 同一活动只保留一条未读讨论提醒，避免群聊刷屏
+        long unread = count(new LambdaQueryWrapper<Message>()
+                .eq(Message::getUserId, userId)
+                .eq(Message::getActivityId, activityId)
+                .eq(Message::getMsgType, MessageType.DISCUSSION.getCode())
+                .eq(Message::getReadStatus, 0));
+        if (unread > 0) {
+            return;
+        }
+        // 通知内容保持纯文本：去掉换行并截断，前端直接展示，不拼接任何 HTML 标签
+        String preview = content == null ? "" : content.replaceAll("\\s+", " ").trim();
+        if (preview.length() > 120) {
+            preview = preview.substring(0, 120) + "...";
+        }
+        String title = "活动讨论有新消息：" + activityTitle;
+        send(userId, title, senderName + "：" + preview, activityId, MessageType.DISCUSSION);
     }
 
     @Override
@@ -40,6 +68,8 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
                     vo.setId(m.getId());
                     vo.setUserId(m.getUserId());
                     vo.setTitle(m.getTitle());
+                    vo.setMsgType(m.getMsgType());
+                    vo.setTypeLabel(MessageType.labelOf(m.getMsgType()));
                     vo.setContent(m.getContent());
                     vo.setActivityId(m.getActivityId());
                     vo.setReadStatus(m.getReadStatus());

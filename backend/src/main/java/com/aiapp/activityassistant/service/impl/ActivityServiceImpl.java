@@ -4,6 +4,7 @@ import com.aiapp.activityassistant.agent.ActivityAgent;
 import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.common.dto.PageQuery;
 import com.aiapp.activityassistant.common.enums.ActivityTag;
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
 import com.aiapp.activityassistant.common.mq.ActivityEventType;
@@ -50,9 +51,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -112,6 +115,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         activity.setStatus(0);
         activity.setDraftStatus(0);
         save(activity);
+        // 活动创建成功后，被勾选的成员立即收到「已参与」站内通知
+        notifyMembersJoined(activity, dto.getMemberIds());
         eventPublisher.publish(ActivityEventType.ACTIVITY_CREATED,
                 currentUserId, activity.getId(), "创建活动：" + dto.getTitle());
         // AI 生成需发起人勾选生成项后另行触发（POST /activities/{id}/generate）
@@ -568,7 +573,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
                 }
             }
             content.append("请及时查看「任务分工」并按时完成。");
-            messageService.send(assigneeId, "活动任务通知：" + activityTitle, content.toString(), id);
+            messageService.send(assigneeId, "活动任务通知：" + activityTitle, content.toString(), id,
+                    MessageType.TASK_ASSIGNED);
         });
         // 记录已通知标志，防止任何人重复通知（同时让前端按钮置灰）
         activity.setTasksNotified(1);
@@ -576,6 +582,45 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         evictDetailCache(id);
         log.info("[活动] 分工已确认并通知, activityId={}, notified={}", id, byAssignee.size());
         return byAssignee.size();
+    }
+
+    /**
+     * 活动创建成功后通知被勾选的成员：已参与该活动。
+     * 通知失败只记录日志，不影响活动创建结果。
+     */
+    private void notifyMembersJoined(Activity activity, List<Long> memberIds) {
+        if (memberIds == null || memberIds.isEmpty()) {
+            return;
+        }
+        String title = activity.getTitle() == null ? "活动" : activity.getTitle();
+        for (Long memberId : new LinkedHashSet<>(memberIds)) {
+            if (memberId == null || memberId.equals(activity.getCreatorId())) {
+                continue;
+            }
+            try {
+                messageService.send(memberId,
+                        "活动参与通知：" + title,
+                        "你已参与活动「" + title + "」，可在「我的参与」中查看活动详情。",
+                        activity.getId(), MessageType.ACTIVITY_JOINED);
+            } catch (Exception e) {
+                log.warn("[活动] 参与通知发送失败, activityId={}, userId={}", activity.getId(), memberId, e);
+            }
+        }
+    }
+
+    @Override
+    public List<Long> listMemberIds(Long activityId) {
+        Activity activity = getById(activityId);
+        if (activity == null) {
+            return new ArrayList<>();
+        }
+        // 创建人天然参与，再合并创建时勾选的成员，使用 LinkedHashSet 去重并保持顺序
+        Set<Long> memberIds = new LinkedHashSet<>();
+        if (activity.getCreatorId() != null) {
+            memberIds.add(activity.getCreatorId());
+        }
+        memberIds.addAll(parseMemberIds(activity.getMemberIds()));
+        return new ArrayList<>(memberIds);
     }
 
     /** 解析成员ID JSON → 昵称列表 */

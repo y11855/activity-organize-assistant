@@ -1,5 +1,6 @@
 package com.aiapp.activityassistant.schedule;
 
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.redis.RedisService;
 import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.Questionnaire;
@@ -113,7 +114,7 @@ public class FeedbackNotifyScheduler {
                 .collect(Collectors.toList());
         for (Long userId : respondentIds) {
             try {
-                messageService.send(userId, title, content, activityId);
+                messageService.send(userId, title, content, activityId, MessageType.ACTIVITY_FEEDBACK);
             } catch (Exception e) {
                 log.error("[结束通知] 发送给用户 {} 失败", userId, e);
             }

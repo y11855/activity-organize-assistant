@@ -1,5 +1,6 @@
 package com.aiapp.activityassistant.tool;
 
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.service.MessageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +37,7 @@ public class MessageTool implements Tool {
         }
         // 落站内信；标题前加【提醒】便于区分
         String fullTitle = "【提醒】" + title;
-        messageService.send(targetUserId, fullTitle, content, activityId);
+        messageService.send(targetUserId, fullTitle, content, activityId, MessageType.REMINDER);
         log.info("[消息工具] 已发送站内信 -> userId={}, title={}", targetUserId, title);
         return ToolResult.ok(Map.of(
                 "sentTo", targetUserName,

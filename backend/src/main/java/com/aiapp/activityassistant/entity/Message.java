@@ -19,7 +19,10 @@ public class Message extends BaseEntity {
     /** 消息标题 */
     private String title;
 
-    /** 消息内容 */
+    /** 消息类型编码，取值见 MessageType */
+    private String msgType;
+
+    /** 消息内容（纯文本，不使用 HTML 标签） */
     private String content;
 
     /** 关联活动 ID */
