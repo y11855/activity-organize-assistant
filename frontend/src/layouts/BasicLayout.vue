@@ -12,7 +12,7 @@ import {
   sendBindEmailCode
 } from '@/api/auth'
 import type { MessageVO } from '@/types'
-import { debounce, formatDate } from '@/utils'
+import { debounce, formatDate, messageTarget } from '@/utils'
 
 const route = useRoute()
 const router = useRouter()
@@ -173,13 +173,28 @@ async function doReadMessage(msg: MessageVO) {
   }
 }
 
+/**
+ * 点击消息：先标记已读，再跳到对应业务模块。
+ * 标已读失败不阻断跳转；没有对应模块（如系统通知）时只标记已读。
+ */
+function onClickMessage(msg: MessageVO) {
+  doReadMessage(msg).catch(() => {
+    // 失败提示由请求拦截器统一处理
+  })
+  const target = messageTarget(msg)
+  if (!target) {
+    return
+  }
+  drawerVisible.value = false
+  router.push(target)
+}
+
 async function doReadAll() {
   await markAllMessagesRead()
   messages.value.forEach((m) => (m.readStatus = 1))
   refreshUnread()
 }
 
-const onReadMessage = debounce(doReadMessage, 300)
 const onReadAll = debounce(doReadAll, 300)
 
 function onLogout() {
@@ -284,7 +299,7 @@ onUnmounted(() => {
         :key="msg.id"
         class="msg__item"
         :class="{ 'msg__item--unread': msg.readStatus === 0 }"
-        @click="onReadMessage(msg)"
+        @click="onClickMessage(msg)"
       >
         <div class="msg__title">
           <div class="msg__title-left">

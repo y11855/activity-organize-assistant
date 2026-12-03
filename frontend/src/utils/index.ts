@@ -1,5 +1,6 @@
 // 工具函数：日期格式化、防抖、Blob 下载等通用方法
 import dayjs from 'dayjs'
+import type { MessageVO } from '@/types'
 
 /** 活动属性标签（与后端 ActivityTag 枚举保持一致） */
 export const ACTIVITY_TAGS = [
@@ -31,6 +32,37 @@ export function downloadBlob(blob: Blob, filename: string) {
   link.click()
   // 立即 revoke 可能让浏览器还没来得及读取 blob 就开始下载就被取消，延迟释放更稳妥
   setTimeout(() => window.URL.revokeObjectURL(url), 1000)
+}
+
+/**
+ * 站内消息点击后的跳转地址：按消息类型落到对应业务模块。
+ * 返回空串表示该消息没有对应模块（如系统通知），前端只标记已读、不跳转。
+ */
+export function messageTarget(msg: Pick<MessageVO, 'msgType' | 'activityId'>): string {
+  // 活动类消息都带活动 ID，用于拼接详情页地址
+  const id = msg.activityId ? String(msg.activityId) : ''
+  switch (msg.msgType) {
+    case 'activity_joined':
+      // 已参与通知 → 活动详情
+      return id ? `/activities/${id}` : ''
+    case 'discussion':
+      // chat=1：活动详情页挂载后自动展开「讨论」抽屉
+      return id ? `/activities/${id}?chat=1` : ''
+    case 'file_upload':
+      // 资料更新 → 该活动的资料页
+      return id ? `/activities/${id}/files` : ''
+    case 'task_assigned':
+      // 任务通知 → 任务分工（我的任务）
+      return '/tasks'
+    case 'reminder':
+      // 定时提醒 → 提醒模块
+      return '/reminders'
+    case 'activity_feedback':
+      // 活动反馈 → 问卷模块
+      return '/questionnaires'
+    default:
+      return ''
+  }
 }
 
 type DebouncedFn<T extends (...args: any[]) => any> = ((...args: Parameters<T>) => void) & {

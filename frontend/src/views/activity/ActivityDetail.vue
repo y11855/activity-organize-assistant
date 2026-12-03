@@ -1,6 +1,6 @@
 <!-- 活动详情页：查看活动信息与任务分工、AI 生成内容编辑发布 -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -390,7 +390,23 @@ const onConfirmTasks = debounce(async () => {
   }
 }, 500)
 
-onMounted(loadAll)
+onMounted(() => {
+  loadAll()
+  // 从消息中心点击「讨论消息」跳转过来时带 chat=1，自动展开讨论抽屉
+  if (route.query.chat === '1') {
+    chatVisible.value = true
+  }
+})
+
+// 已在本页时再从消息中心点讨论消息，仅 query 变化不会触发 onMounted，这里补一次
+watch(
+  () => route.query.chat,
+  (chat) => {
+    if (chat === '1') {
+      chatVisible.value = true
+    }
+  }
+)
 onUnmounted(stopPolling)
 
 /* ===================== 报名人员看板 ===================== */
