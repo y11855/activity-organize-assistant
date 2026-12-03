@@ -37,9 +37,9 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class DashboardServiceImpl implements DashboardService {
 
-    /** 概览缓存 60 秒；消息队列事件会立即失效，保证大屏近实时 */
+    /** 概览缓存 30 秒，与前端 30 秒轮询对齐；消息队列事件会立即失效，保证大屏近实时 */
     private static final String CACHE_KEY = "dashboard:overview:";
-    private static final Duration CACHE_TTL = Duration.ofSeconds(60);
+    private static final Duration CACHE_TTL = Duration.ofSeconds(30);
     /** 实时动态：每人一个 Redis List，只保留最近 20 条 */
     private static final String FEED_KEY = "dashboard:feed:";
     private static final int FEED_SIZE = 20;
