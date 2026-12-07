@@ -160,4 +160,21 @@ class GlobalSearchServiceImplTest {
         // ngram 最短 token 为 2，单字必须走 LIKE，fullText 参数应为 false
         verify(globalSearchMapper).searchActivities(keyword, USER_ID, false, false, 0L, 10);
     }
+
+    @Test
+    void fullTextZeroResultRetriesWithLike() {
+        String keyword = "我们";
+        when(fullTextIndexInitializer.isReady("activity")).thenReturn(true);
+        when(globalSearchMapper.countActivities(keyword, USER_ID, false, true)).thenReturn(0L);
+        when(globalSearchMapper.countActivities(keyword, USER_ID, false, false)).thenReturn(2L);
+        when(globalSearchMapper.searchActivities(keyword, USER_ID, false, false, 0L, 10))
+                .thenReturn(List.of(new Activity()));
+
+        GlobalSearchVO result = service.search(keyword, "activity", new PageQuery());
+
+        assertEquals(2, result.getTotal());
+        // 全文结果为 0 时改用 LIKE 重新计数与取数
+        verify(globalSearchMapper).countActivities(keyword, USER_ID, false, false);
+        verify(globalSearchMapper).searchActivities(keyword, USER_ID, false, false, 0L, 10);
+    }
 }

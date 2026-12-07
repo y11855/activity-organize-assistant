@@ -117,8 +117,12 @@ function queryPage(value: unknown): number {
   return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1
 }
 
+/** 请求序号：快速切换关键词/标签时丢弃过期响应，避免旧结果覆盖新结果 */
+let requestSeq = 0
+
 /** 执行检索：空关键词直接清空结果，不发无意义请求 */
 async function load() {
+  const seq = ++requestSeq
   const keywordValue = queryString(route.query.keyword).trim()
   const type = normalizeType(route.query.type)
   const page = queryPage(route.query.page)
@@ -129,6 +133,7 @@ async function load() {
   currentPage.value = page
 
   if (!keywordValue) {
+    loading.value = false
     groups.value = []
     total.value = 0
     counts.value = {}
@@ -143,12 +148,18 @@ async function load() {
       page,
       size: PAGE_SIZE
     })
+    // 已有更新的请求发出，丢弃本次过期响应
+    if (seq !== requestSeq) {
+      return
+    }
     groups.value = res.groups ?? []
     total.value = res.total ?? 0
     counts.value = res.counts ?? {}
     remember(keywordValue)
   } finally {
-    loading.value = false
+    if (seq === requestSeq) {
+      loading.value = false
+    }
   }
 }
 

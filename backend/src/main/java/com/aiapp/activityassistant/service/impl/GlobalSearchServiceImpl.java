@@ -27,9 +27,9 @@ import java.util.Locale;
  * 以及自己创建活动下的记录；问卷仅限已发布或自己活动下的记录。</p>
  *
  * <p>检索优先走 MySQL FULLTEXT（ngram 分词，支持中文）的 MATCH 查询；索引未就绪、
- * 关键词少于 2 个字符或数据库不支持时自动退化为 LIKE。排序由 SQL 完成：
- * 全文模式按相关度得分，LIKE 模式按「标题完全匹配 &gt; 前缀匹配 &gt; 包含匹配」，
- * 同分时按更新时间倒序。</p>
+ * 关键词少于 2 个字符或数据库不支持时自动退化为 LIKE。全文命中 0 条时也会再兜底一次 LIKE，
+ * 避免停用词/分词边界导致漏搜。排序由 SQL 完成：全文模式按相关度得分，LIKE 模式按
+ * 「标题完全匹配 &gt; 前缀匹配 &gt; 包含匹配」，同分时按更新时间倒序。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -77,6 +77,11 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
         if (UserContext.hasPermission("activity:view")) {
             boolean fullText = useFullText("activity", kw);
             long count = globalSearchMapper.countActivities(kw, userId, manage, fullText);
+            // 全文索引可能因为停用词/分词边界返回 0，此时再用 LIKE 兜底一次，避免漏搜
+            if (fullText && count == 0) {
+                fullText = false;
+                count = globalSearchMapper.countActivities(kw, userId, manage, false);
+            }
             result.getCounts().put("activity", toInt(count));
             if (wanted(requestedType, "activity")) {
                 List<Activity> rows = globalSearchMapper.searchActivities(
@@ -90,6 +95,10 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
         if (UserContext.hasPermission("questionnaire:view")) {
             boolean fullText = useFullText("questionnaire", kw);
             long count = globalSearchMapper.countQuestionnaires(kw, userId, fullText);
+            if (fullText && count == 0) {
+                fullText = false;
+                count = globalSearchMapper.countQuestionnaires(kw, userId, false);
+            }
             result.getCounts().put("questionnaire", toInt(count));
             if (wanted(requestedType, "questionnaire")) {
                 List<Questionnaire> rows = globalSearchMapper.searchQuestionnaires(
@@ -103,6 +112,10 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
         if (UserContext.hasPermission("task:view")) {
             boolean fullText = useFullText("task_assignment", kw);
             long count = globalSearchMapper.countTasks(kw, userId, fullText);
+            if (fullText && count == 0) {
+                fullText = false;
+                count = globalSearchMapper.countTasks(kw, userId, false);
+            }
             result.getCounts().put("task", toInt(count));
             if (wanted(requestedType, "task")) {
                 List<TaskAssignment> rows = globalSearchMapper.searchTasks(
@@ -116,6 +129,10 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
         if (UserContext.hasPermission("reminder:view")) {
             boolean fullText = useFullText("reminder", kw);
             long count = globalSearchMapper.countReminders(kw, userId, fullText);
+            if (fullText && count == 0) {
+                fullText = false;
+                count = globalSearchMapper.countReminders(kw, userId, false);
+            }
             result.getCounts().put("reminder", toInt(count));
             if (wanted(requestedType, "reminder")) {
                 List<Reminder> rows = globalSearchMapper.searchReminders(
