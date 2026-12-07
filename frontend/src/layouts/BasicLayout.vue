@@ -1,6 +1,6 @@
 <!-- 基础布局组件：侧边菜单 + 顶栏 + 消息中心，承载业务页面出口 -->
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/stores'
 import { ElMessage } from 'element-plus'
@@ -17,6 +17,41 @@ import { debounce, formatDate, messageTarget } from '@/utils'
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+
+// ===== 顶栏全局搜索 =====
+/** 顶栏搜索框关键词，进入搜索结果页后与地址栏保持同步 */
+const globalKeyword = ref('')
+/** 搜索输入框实例：Ctrl+K 快捷键聚焦用 */
+const searchInputRef = ref<{ focus: () => void } | null>(null)
+
+/** 提交顶栏搜索：关键词为空时提示，否则跳转到全局搜索结果页 */
+function onGlobalSearch() {
+  const keyword = globalKeyword.value.trim()
+  if (!keyword) {
+    ElMessage.warning('请输入搜索关键词')
+    return
+  }
+  router.push({ name: 'global-search', query: { keyword } })
+}
+
+/** Ctrl+K / Cmd+K 聚焦搜索框，避免用户必须先用鼠标点输入框 */
+function onSearchShortcut(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+  }
+}
+
+/** 在搜索结果页时同步地址栏关键词，保证顶栏与页面内容一致 */
+watch(
+  () => route.query.keyword,
+  (value) => {
+    if (route.name === 'global-search') {
+      globalKeyword.value = typeof value === 'string' ? value : ''
+    }
+  },
+  { immediate: true }
+)
 
 /** 菜单项：path 为路由地址，title 为菜单名称，icon 为 Element Plus 图标名 */
 interface MenuItem {
@@ -235,10 +270,12 @@ onMounted(() => {
   refreshCurrentUser()
   refreshUnread()
   pollTimer = setInterval(refreshUnread, 30000)
+  window.addEventListener('keydown', onSearchShortcut)
 })
 
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer)
+  window.removeEventListener('keydown', onSearchShortcut)
 })
 </script>
 
@@ -276,8 +313,25 @@ onUnmounted(() => {
     </el-aside>
     <el-container>
       <el-header class="layout__header">
-        <!-- 顶栏：当前页标题、消息铃铛与用户下拉菜单 -->
-        <span>{{ route.meta?.title }}</span>
+        <!-- 顶栏：当前页标题、全局搜索、消息铃铛与用户下拉菜单 -->
+        <div class="layout__header-left">
+          <span class="layout__page-title">{{ route.meta?.title }}</span>
+          <el-input
+            ref="searchInputRef"
+            v-model="globalKeyword"
+            class="layout__search"
+            placeholder="搜索活动、问卷、任务、提醒（Ctrl+K）"
+            clearable
+            @keyup.enter="onGlobalSearch"
+          >
+            <template #prefix>
+              <el-icon><Search /></el-icon>
+            </template>
+            <template #suffix>
+              <el-icon class="layout__search-btn" @click="onGlobalSearch"><Search /></el-icon>
+            </template>
+          </el-input>
+        </div>
         <div class="layout__right">
           <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99" class="layout__bell">
             <el-icon :size="20" style="cursor: pointer" @click="openDrawer"><Bell /></el-icon>
@@ -406,8 +460,42 @@ onUnmounted(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 16px;
     border-bottom: 1px solid var(--app-color-border);
     color: var(--el-text-color-primary);
+  }
+
+  &__header-left {
+    display: flex;
+    align-items: center;
+    gap: 24px;
+    min-width: 0;
+  }
+
+  &__page-title {
+    flex: none;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  /* 顶栏全局搜索：固定宽度，窄屏下自动收窄 */
+  &__search {
+    width: 340px;
+  }
+
+  &__search-btn {
+    cursor: pointer;
+    color: var(--app-color-muted);
+
+    &:hover {
+      color: var(--el-color-primary);
+    }
+  }
+
+  @media (max-width: 900px) {
+    &__search {
+      width: 200px;
+    }
   }
 
   &__right {

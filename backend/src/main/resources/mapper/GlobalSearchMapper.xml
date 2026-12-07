@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  全局搜索 SQL：活动 / 报名问卷 / 任务分工 / 定时提醒。
+  fullText=true 时走 MySQL FULLTEXT 的 MATCH...AGAINST（ngram 分词，支持中文），
+  否则退化为 LIKE；两套条件都带数据级权限过滤，避免越权搜到别人的数据。
+-->
+<mapper namespace="com.aiapp.activityassistant.mapper.GlobalSearchMapper">
+
+    <!-- ==================== 活动 ==================== -->
+    <sql id="activityConditions">
+        deleted = 0
+        <choose>
+            <when test="fullText">
+                AND MATCH(title, description, introduction, location) AGAINST(#{kw})
+            </when>
+            <otherwise>
+                AND (
+                    title LIKE CONCAT('%', #{kw}, '%')
+                    OR description LIKE CONCAT('%', #{kw}, '%')
+                    OR introduction LIKE CONCAT('%', #{kw}, '%')
+                    OR location LIKE CONCAT('%', #{kw}, '%')
+                )
+            </otherwise>
+        </choose>
+        <!-- 非全局管理员只能搜自己创建或参与的活动 -->
+        <if test="!manage">
+            AND (
+                creator_id = #{userId}
+                OR FIND_IN_SET(#{userId}, REPLACE(REPLACE(IFNULL(member_ids, ''), '[', ''), ']', '')) &gt; 0
+            )
+        </if>
+    </sql>
+
+    <sql id="activityOrder">
+        <choose>
+            <when test="fullText">
+                MATCH(title, description, introduction, location) AGAINST(#{kw}) DESC,
+            </when>
+            <otherwise>
+                CASE
+                    WHEN title = #{kw} THEN 0
+                    WHEN title LIKE CONCAT(#{kw}, '%') THEN 1
+                    WHEN title LIKE CONCAT('%', #{kw}, '%') THEN 2
+                    ELSE 3
+                END,
+            </otherwise>
+        </choose>
+        update_time DESC
+    </sql>
+
+    <select id="searchActivities" resultType="com.aiapp.activityassistant.entity.Activity">
+        SELECT *
+        FROM activity
+        WHERE <include refid="activityConditions"/>
+        ORDER BY <include refid="activityOrder"/>
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countActivities" resultType="long">
+        SELECT COUNT(*)
+        FROM activity
+        WHERE <include refid="activityConditions"/>
+    </select>
+
+    <!-- ==================== 报名问卷 ==================== -->
+    <sql id="questionnaireConditions">
+        deleted = 0
+        <choose>
+            <when test="fullText">
+                AND MATCH(title, description) AGAINST(#{kw})
+            </when>
+            <otherwise>
+                AND (
+                    title LIKE CONCAT('%', #{kw}, '%')
+                    OR description LIKE CONCAT('%', #{kw}, '%')
+                )
+            </otherwise>
+        </choose>
+        <!-- 已发布问卷对所有登录用户可见；自己活动下的问卷不受发布状态限制 -->
+        AND (
+            status = 1
+            OR EXISTS (
+                SELECT 1 FROM activity a
+                WHERE a.id = questionnaire.activity_id
+                  AND a.creator_id = #{userId}
+                  AND a.deleted = 0
+            )
+        )
+    </sql>
+
+    <sql id="questionnaireOrder">
+        <choose>
+            <when test="fullText">
+                MATCH(title, description) AGAINST(#{kw}) DESC,
+            </when>
+            <otherwise>
+                CASE
+                    WHEN title = #{kw} THEN 0
+                    WHEN title LIKE CONCAT(#{kw}, '%') THEN 1
+                    WHEN title LIKE CONCAT('%', #{kw}, '%') THEN 2
+                    ELSE 3
+                END,
+            </otherwise>
+        </choose>
+        update_time DESC
+    </sql>
+
+    <select id="searchQuestionnaires" resultType="com.aiapp.activityassistant.entity.Questionnaire">
+        SELECT *
+        FROM questionnaire
+        WHERE <include refid="questionnaireConditions"/>
+        ORDER BY <include refid="questionnaireOrder"/>
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countQuestionnaires" resultType="long">
+        SELECT COUNT(*)
+        FROM questionnaire
+        WHERE <include refid="questionnaireConditions"/>
+    </select>
+
+    <!-- ==================== 任务分工 ==================== -->
+    <sql id="taskConditions">
+        deleted = 0
+        <choose>
+            <when test="fullText">
+                AND MATCH(title, description, assignee_name) AGAINST(#{kw})
+            </when>
+            <otherwise>
+                AND (
+                    title LIKE CONCAT('%', #{kw}, '%')
+                    OR description LIKE CONCAT('%', #{kw}, '%')
+                    OR assignee_name LIKE CONCAT('%', #{kw}, '%')
+                )
+            </otherwise>
+        </choose>
+        <!-- 分配给自己的任务，或自己创建活动下的全部任务 -->
+        AND (
+            assignee_id = #{userId}
+            OR EXISTS (
+                SELECT 1 FROM activity a
+                WHERE a.id = task_assignment.activity_id
+                  AND a.creator_id = #{userId}
+                  AND a.deleted = 0
+            )
+        )
+    </sql>
+
+    <sql id="taskOrder">
+        <choose>
+            <when test="fullText">
+                MATCH(title, description, assignee_name) AGAINST(#{kw}) DESC,
+            </when>
+            <otherwise>
+                CASE
+                    WHEN title = #{kw} THEN 0
+                    WHEN title LIKE CONCAT(#{kw}, '%') THEN 1
+                    WHEN title LIKE CONCAT('%', #{kw}, '%') THEN 2
+                    ELSE 3
+                END,
+            </otherwise>
+        </choose>
+        update_time DESC
+    </sql>
+
+    <select id="searchTasks" resultType="com.aiapp.activityassistant.entity.TaskAssignment">
+        SELECT *
+        FROM task_assignment
+        WHERE <include refid="taskConditions"/>
+        ORDER BY <include refid="taskOrder"/>
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countTasks" resultType="long">
+        SELECT COUNT(*)
+        FROM task_assignment
+        WHERE <include refid="taskConditions"/>
+    </select>
+
+    <!-- ==================== 定时提醒 ==================== -->
+    <sql id="reminderConditions">
+        deleted = 0
+        <choose>
+            <when test="fullText">
+                AND MATCH(title, content) AGAINST(#{kw})
+            </when>
+            <otherwise>
+                AND (
+                    title LIKE CONCAT('%', #{kw}, '%')
+                    OR content LIKE CONCAT('%', #{kw}, '%')
+                )
+            </otherwise>
+        </choose>
+        <!-- 发给自己的提醒，或自己创建活动下的全部提醒 -->
+        AND (
+            target_user_id = #{userId}
+            OR EXISTS (
+                SELECT 1 FROM activity a
+                WHERE a.id = reminder.activity_id
+                  AND a.creator_id = #{userId}
+                  AND a.deleted = 0
+            )
+        )
+    </sql>
+
+    <sql id="reminderOrder">
+        <choose>
+            <when test="fullText">
+                MATCH(title, content) AGAINST(#{kw}) DESC,
+            </when>
+            <otherwise>
+                CASE
+                    WHEN title = #{kw} THEN 0
+                    WHEN title LIKE CONCAT(#{kw}, '%') THEN 1
+                    WHEN title LIKE CONCAT('%', #{kw}, '%') THEN 2
+                    ELSE 3
+                END,
+            </otherwise>
+        </choose>
+        update_time DESC
+    </sql>
+
+    <select id="searchReminders" resultType="com.aiapp.activityassistant.entity.Reminder">
+        SELECT *
+        FROM reminder
+        WHERE <include refid="reminderConditions"/>
+        ORDER BY <include refid="reminderOrder"/>
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <select id="countReminders" resultType="long">
+        SELECT COUNT(*)
+        FROM reminder
+        WHERE <include refid="reminderConditions"/>
+    </select>
+
+</mapper>

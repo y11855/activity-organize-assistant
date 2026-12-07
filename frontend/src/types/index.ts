@@ -762,3 +762,47 @@ export interface LogRecommendationVO {
   /** 推荐出的相关活动列表 */
   items: LogRelatedActivityVO[]
 }
+
+/** 全局搜索命中的单条业务数据 */
+export interface GlobalSearchItemVO {
+  /** 业务主键 */
+  id: string
+  /** 标题 */
+  title: string
+  /** 关键词附近的摘要 */
+  snippet?: string
+  /** 前端跳转路径 */
+  route: string
+  /** 状态、时间、地点、负责人等辅助信息 */
+  meta?: string
+}
+
+/** 全局搜索结果分组 */
+export interface GlobalSearchGroupVO {
+  /** 模块编码：activity / questionnaire / task / reminder */
+  type: string
+  /** 模块中文名 */
+  label: string
+  /** 该模块命中总数 */
+  total: number
+  /** 该模块当前页的命中条目 */
+  items: GlobalSearchItemVO[]
+}
+
+/** 全局搜索聚合结果 */
+export interface GlobalSearchVO {
+  /** 本次检索的关键词 */
+  keyword: string
+  /** 当前检索的模块：all / activity / questionnaire / task / reminder */
+  type: string
+  /** 当前结果集总条数：全部模式为各模块之和，单模块模式为该模块命中数 */
+  total: number
+  /** 当前页码 */
+  page: number
+  /** 每页条数；全部模式下为每个模块的预览条数 */
+  size: number
+  /** 各模块命中总数，供标签页展示 */
+  counts: Record<string, number>
+  /** 按业务模块分组的结果 */
+  groups: GlobalSearchGroupVO[]
+}

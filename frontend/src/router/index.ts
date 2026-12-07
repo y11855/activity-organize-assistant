@@ -97,6 +97,13 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/questionnaire/QuestionnaireFill.vue'),
         meta: { title: '填写问卷', hidden: true, permission: 'questionnaire:view' }
       },
+      // 全局搜索：由顶栏搜索框进入，不占侧边菜单
+      {
+        path: 'search',
+        name: 'global-search',
+        component: () => import('@/views/SearchResult.vue'),
+        meta: { title: '搜索结果', hidden: true }
+      },
       // 提醒模块：定时提醒列表
       {
         path: 'reminders',
