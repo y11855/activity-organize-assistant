@@ -12,11 +12,9 @@ import java.time.Duration;
 /**
  * 定时任务（Spring Scheduling）：活动截止后自动关闭报名问卷。
  *
- * <p>
  * 每分钟扫描一次：活动结束时间已到的报名问卷（type=1）自动置为已截止，
  * 禁止参与者继续报名。与提交接口的活动截止时间校验形成双保险。
  * Redis 锁保证多实例部署 / 上一轮未结束时不重复扫描。
- * </p>
  */
 @Slf4j
 @Component
@@ -33,8 +31,8 @@ public class ActivityDeadlineScheduler {
     /**
      * 扫描活动已结束但仍开放的报名问卷并自动截止。
      *
-     * <p>抢锁失败即跳过本轮，避免多实例重复关闭；仅有实际关闭记录时才打印日志，
-     * 减少空跑噪音，异常记录后由 finally 释放锁。</p>
+     * 抢锁失败即跳过本轮，避免多实例重复关闭；仅有实际关闭记录时才打印日志，
+     * 减少空跑噪音，异常记录后由 finally 释放锁。
      */
     @Scheduled(cron = "0 * * * * ?")
     public void closeExpiredRegistrations() {

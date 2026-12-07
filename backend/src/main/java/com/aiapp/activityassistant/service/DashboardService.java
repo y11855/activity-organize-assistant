@@ -5,8 +5,8 @@ import com.aiapp.activityassistant.vo.DashboardOverviewVO;
 /**
  * 业务接口：数据大屏领域的能力定义（数据范围限定为传入账号本人）。
  *
- * <p>概览数据按用户维度缓存，实时动态写入 Redis 后立即失效缓存，
- * 因此大屏既能承受轮询压力，又能在事件发生后近实时刷新。</p>
+ * 概览数据按用户维度缓存，实时动态写入 Redis 后立即失效缓存，
+ * 因此大屏既能承受轮询压力，又能在事件发生后近实时刷新。
  */
 public interface DashboardService {
 

@@ -23,12 +23,12 @@ import java.util.regex.Pattern;
 /**
  * 日志采集拦截器：记录每次接口调用的用户、路径、参数、响应、耗时与结果。
  *
- * <p>注册在 Shiro 过滤器之后、业务方法之前，因此能直接读取 {@link UserContext}。
- * 采集在请求完成时进行，写库走异步线程，任何异常都不会影响主流程。</p>
+ * 注册在 Shiro 过滤器之后、业务方法之前，因此能直接读取 {@link UserContext}。
+ * 采集在请求完成时进行，写库走异步线程，任何异常都不会影响主流程。
  *
- * <p>日志类型归类（每次请求只落一条，避免重复统计）：
+ * 日志类型归类（每次请求只落一条，避免重复统计）：
  * 登录接口 → login；失败请求 → exception；后台管理 → audit；
- * 写操作 → operation；其余 → api。</p>
+ * 写操作 → operation；其余 → api。
  */
 @Slf4j
 @Component
@@ -64,8 +64,8 @@ public class LogInterceptor implements HandlerInterceptor {
     /**
      * 精确路径 → 更细的模块名。
      *
-     * <p>路径首段只能区分“活动/问卷”等大模块，无法区分“我的参与”“我的活动”这类页面。
-     * 这里把常用页面级接口单独列出，其余路径继续走首段映射兜底。</p>
+     * 路径首段只能区分“活动/问卷”等大模块，无法区分“我的参与”“我的活动”这类页面。
+     * 这里把常用页面级接口单独列出，其余路径继续走首段映射兜底。
      */
     private static final Map<String, String> EXACT_MODULE_NAMES = Map.ofEntries(
             Map.entry("/activities/mine", "我的活动"),
@@ -116,7 +116,7 @@ public class LogInterceptor implements HandlerInterceptor {
     /**
      * 记录请求开始时间，供 {@link #afterCompletion} 计算耗时。
      *
-     * <p>始终放行，鉴权由 Shiro 过滤器负责，这里不做任何拦截判断。</p>
+     * 始终放行，鉴权由 Shiro 过滤器负责，这里不做任何拦截判断。
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -127,8 +127,8 @@ public class LogInterceptor implements HandlerInterceptor {
     /**
      * 请求结束时组装并异步落库日志。
      *
-     * <p>响应体由 {@link LogResponseAdvice} 提前暂存、请求体由 {@code CachedBodyFilter} 提前缓存，
-     * 因此此处仍能读到完整报文；异常一律吞掉，避免影响已返回的业务响应。</p>
+     * 响应体由 {@link LogResponseAdvice} 提前暂存、请求体由 {@code CachedBodyFilter} 提前缓存，
+     * 因此此处仍能读到完整报文；异常一律吞掉，避免影响已返回的业务响应。
      */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,

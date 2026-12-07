@@ -37,8 +37,8 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：活动全文搜索。
  *
- * <p>索引只保存「执行中」活动的可检索字段；ES 不可用时回退数据库模糊查询，
- * 保证报名问卷页在本地未启动 ES 时仍能搜索，不影响其他功能。</p>
+ * 索引只保存「执行中」活动的可检索字段；ES 不可用时回退数据库模糊查询，
+ * 保证报名问卷页在本地未启动 ES 时仍能搜索，不影响其他功能。
  */
 @Slf4j
 @Service
@@ -65,7 +65,7 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
     /**
      * 按关键词搜索可报名活动，ES 优先，异常时回退数据库模糊查询。
      *
-     * <p>关键词为空直接返回空页，避免构造无意义的全量查询。</p>
+     * 关键词为空直接返回空页，避免构造无意义的全量查询。
      */
     @Override
     public PageVO<ActivitySearchVO> search(String keyword, PageQuery pageQuery) {
@@ -84,8 +84,8 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
     /**
      * 写入或删除活动索引。
      *
-     * <p>只有执行中的活动进入索引；其余状态直接从索引移除，保证搜索结果都是可报名的活动。
-     * 索引异常只告警，不向上抛出，避免拖垮活动主流程。</p>
+     * 只有执行中的活动进入索引；其余状态直接从索引移除，保证搜索结果都是可报名的活动。
+     * 索引异常只告警，不向上抛出，避免拖垮活动主流程。
      */
     @Override
     public void index(Activity activity) {
@@ -119,7 +119,7 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
     /**
      * 全量重建索引：删除旧索引后按实体注解重建映射，再灌入全部执行中的活动。
      *
-     * <p>删除索引可彻底清掉已删除活动的残留文档；ES 不可用时返回 0 并降级为数据库搜索。</p>
+     * 删除索引可彻底清掉已删除活动的残留文档；ES 不可用时返回 0 并降级为数据库搜索。
      *
      * @return 重建的文档数
      */

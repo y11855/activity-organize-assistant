@@ -12,11 +12,10 @@ import java.time.LocalDateTime;
 
 /**
  * 实体基类：统一主键、审计字段、逻辑删除
- * <ul>
- *   <li>id：雪花算法生成的 64 位 Long，全局唯一、趋势递增</li>
- *   <li>createTime / updateTime：由 MyMetaObjectHandler 自动填充</li>
- *   <li>deleted：逻辑删除标记，MyBatis-Plus 查询自动追加 deleted = 0</li>
- * </ul>
+ *
+ *   id：雪花算法生成的 64 位 Long，全局唯一、趋势递增
+ *   createTime / updateTime：由 MyMetaObjectHandler 自动填充
+ *   deleted：逻辑删除标记，MyBatis-Plus 查询自动追加 deleted = 0
  */
 @Data
 public abstract class BaseEntity implements Serializable {

@@ -32,8 +32,8 @@ public class ActivityEventPublisher {
     /**
      * 发布一条活动事件。
      *
-     * <p>异步投递且不等待结果；Kafka 不可用时降级为本地直接刷新大屏，
-     * 因此调用方无需处理 MQ 异常。</p>
+     * 异步投递且不等待结果；Kafka 不可用时降级为本地直接刷新大屏，
+     * 因此调用方无需处理 MQ 异常。
      *
      * @param type       事件类型，描述文案会写入消息体的 type 字段
      * @param ownerId    大屏数据归属人（活动创建人），为空表示无需推送

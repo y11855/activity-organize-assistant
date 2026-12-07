@@ -6,7 +6,7 @@ import lombok.Data;
 /**
  * 响应 VO：日志中心概览统计。
  *
- * <p>数值统一用 Integer（Long 会被全局序列化成字符串，前端统计卡需要数字）。</p>
+ * 数值统一用 Integer（Long 会被全局序列化成字符串，前端统计卡需要数字）。
  */
 @Data
 @Schema(description = "日志概览统计")

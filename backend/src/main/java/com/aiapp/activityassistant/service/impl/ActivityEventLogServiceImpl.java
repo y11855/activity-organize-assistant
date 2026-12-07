@@ -37,7 +37,7 @@ public class ActivityEventLogServiceImpl implements ActivityEventLogService {
     /**
      * 记录一条活动事件。
      *
-     * <p>需要活动管理权限；未传入发生时间时按服务器当前时间补齐，记录人取登录上下文。</p>
+     * 需要活动管理权限；未传入发生时间时按服务器当前时间补齐，记录人取登录上下文。
      */
     @Override
     public Long add(Long activityId, ActivityEventLogSaveDTO dto) {
@@ -89,7 +89,7 @@ public class ActivityEventLogServiceImpl implements ActivityEventLogService {
     /**
      * 删除一条活动事件。
      *
-     * <p>同时校验权限与归属，防止通过伪造活动 ID 删除其他活动的事件。</p>
+     * 同时校验权限与归属，防止通过伪造活动 ID 删除其他活动的事件。
      */
     @Override
     public void delete(Long activityId, Long id) {

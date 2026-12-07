@@ -1,8 +1,20 @@
-// Axios 接口封装：活动群聊消息的拉取与发送
+// Axios 接口封装：活动群聊消息的拉取、发送与聊天媒体上传
 import { request } from './request'
-import type { ChatMessageVO } from '@/types'
+import type { ChatMessageType, ChatMessageVO, FileUploadVO } from '@/types'
 
-/** 拉取活动聊天记录（按时间正序） */
+/** 发送聊天消息的请求体：文本消息传 content，图片/语音消息传 mediaUrl（可附带 content 作说明） */
+export interface SendChatMessagePayload {
+  /** 消息类型，缺省 text */
+  type?: ChatMessageType
+  /** 文本内容；图片/语音可留空 */
+  content?: string
+  /** 图片或语音的访问地址 */
+  mediaUrl?: string
+  /** 语音时长（秒） */
+  duration?: number
+}
+
+/** 拉取活动聊天记录（按时间正序，后端存 Redis 不落库） */
 export function listChatMessages(activityId: string, limit = 50) {
   return request<ChatMessageVO[]>({
     url: `/activities/${activityId}/chat/messages`,
@@ -11,11 +23,32 @@ export function listChatMessages(activityId: string, limit = 50) {
   })
 }
 
-/** 发送聊天消息（后端保存后通过 WebSocket 广播） */
-export function sendChatMessage(activityId: string, content: string) {
+/** 发送聊天消息（后端写入 Redis 后通过 WebSocket 广播） */
+export function sendChatMessage(activityId: string, payload: SendChatMessagePayload) {
   return request<ChatMessageVO>({
     url: `/activities/${activityId}/chat/messages`,
     method: 'POST',
-    data: { content }
+    data: payload
+  })
+}
+
+/**
+ * 上传聊天媒体（小图片或短语音）。
+ * 只落盘并返回访问地址，不创建数据库记录；返回的 url 用于发送消息时的 mediaUrl。
+ */
+export function uploadChatMedia(
+  activityId: string,
+  kind: 'image' | 'voice',
+  file: Blob,
+  fileName: string
+) {
+  const formData = new FormData()
+  formData.append('file', file, fileName)
+  return request<FileUploadVO>({
+    url: `/activities/${activityId}/chat/media`,
+    method: 'POST',
+    params: { kind },
+    data: formData,
+    headers: { 'Content-Type': 'multipart/form-data' }
   })
 }

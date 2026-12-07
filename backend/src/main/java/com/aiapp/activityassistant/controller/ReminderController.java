@@ -26,9 +26,9 @@ import java.util.List;
 /**
  * Spring Web 控制器：提醒管理接口（创建、取消、查询）。
  *
- * <p>整类要求 {@code reminder:view} 权限。提醒分为活动前定时提醒与自定义时间提醒两类，
+ * 整类要求 {@code reminder:view} 权限。提醒分为活动前定时提醒与自定义时间提醒两类，
  * 只有待触发状态的提醒可修改或取消，已触发的提醒仅保留在记录中，实际触发由
- * 定时任务统一扫描并发送。</p>
+ * 定时任务统一扫描并发送。
  */
 @Tag(name = "提醒管理")
 @RestController
@@ -42,8 +42,8 @@ public class ReminderController {
     /**
      * 创建提醒。
      *
-     * <p>需指定所属活动、接收对象与触发时间，创建后进入待触发状态等待定时任务投递；
-     * 幂等前缀为 {@code reminder:create}，窗口 3 秒，避免重复创建同一提醒。</p>
+     * 需指定所属活动、接收对象与触发时间，创建后进入待触发状态等待定时任务投递；
+     * 幂等前缀为 {@code reminder:create}，窗口 3 秒，避免重复创建同一提醒。
      *
      * @param dto 提醒配置
      * @return 新提醒主键
@@ -58,8 +58,8 @@ public class ReminderController {
     /**
      * 取消提醒。
      *
-     * <p>取消后定时任务不再扫描到该提醒，已发送的历史通知不回收；
-     * 重复取消视为成功，幂等前缀为 {@code reminder:cancel}，窗口 3 秒。</p>
+     * 取消后定时任务不再扫描到该提醒，已发送的历史通知不回收；
+     * 重复取消视为成功，幂等前缀为 {@code reminder:cancel}，窗口 3 秒。
      *
      * @param id 提醒主键
      * @return 无业务数据的成功结果
@@ -75,8 +75,8 @@ public class ReminderController {
     /**
      * 更新提醒内容或触发时间。
      *
-     * <p>仅待触发状态可修改，已触发的提醒修改无效；创建者可把触发时间改为任意自定义时刻。
-     * 幂等前缀为 {@code reminder:update}，窗口 3 秒。</p>
+     * 仅待触发状态可修改，已触发的提醒修改无效；创建者可把触发时间改为任意自定义时刻。
+     * 幂等前缀为 {@code reminder:update}，窗口 3 秒。
      *
      * @param id 提醒主键
      * @param dto 更新内容
@@ -93,7 +93,7 @@ public class ReminderController {
     /**
      * 查询指定活动下的全部提醒。
      *
-     * <p>返回该活动的提醒配置及其触发状态，用于提醒设置面板展示。</p>
+     * 返回该活动的提醒配置及其触发状态，用于提醒设置面板展示。
      *
      * @param activityId 活动主键
      * @return 提醒视图对象列表
@@ -107,7 +107,7 @@ public class ReminderController {
     /**
      * 查询接收对象为当前登录用户的提醒。
      *
-     * <p>用于个人提醒中心，按触发时间排序，包含跨活动汇总的提醒。</p>
+     * 用于个人提醒中心，按触发时间排序，包含跨活动汇总的提醒。
      *
      * @return 提醒视图对象列表
      */

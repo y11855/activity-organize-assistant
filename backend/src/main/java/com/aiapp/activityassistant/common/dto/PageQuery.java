@@ -6,7 +6,7 @@ import lombok.Data;
 /**
  * 统一分页查询参数。
  *
- * <p>用于跨活动的「我的 xxx」列表；按活动限定的子资源列表保持返回数组，不做分页。</p>
+ * 用于跨活动的「我的 xxx」列表；按活动限定的子资源列表保持返回数组，不做分页。
  */
 @Data
 public class PageQuery {
@@ -23,7 +23,7 @@ public class PageQuery {
     /**
      * 页码兜底：空值或非法值统一按第 1 页处理。
      *
-     * <p>重写 Lombok 生成的 getter，保证控制器拿到的一定是合法页码，无需逐个接口校验。</p>
+     * 重写 Lombok 生成的 getter，保证控制器拿到的一定是合法页码，无需逐个接口校验。
      */
     public Long getPage() {
         return page == null || page < 1 ? 1L : page;
@@ -32,7 +32,7 @@ public class PageQuery {
     /**
      * 每页条数兜底：非法值回退为 10，超过上限按 {@link #MAX_SIZE} 裁剪。
      *
-     * <p>上限限制可防止前端传入超大 size 一次性拖库。</p>
+     * 上限限制可防止前端传入超大 size 一次性拖库。
      */
     public Long getSize() {
         if (size == null || size < 1) {

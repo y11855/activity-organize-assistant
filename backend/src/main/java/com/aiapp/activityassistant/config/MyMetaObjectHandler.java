@@ -9,8 +9,8 @@ import java.time.LocalDateTime;
 /**
  * MyBatis-Plus 自动填充 createTime / updateTime。
  *
- * <p>配合 {@code BaseEntity} 上的 {@code FieldFill} 生效，业务代码无需显式赋值，
- * 使用 strict 版本是为了在字段已有值时尊重调用方写入。</p>
+ * 配合 {@code BaseEntity} 上的 {@code FieldFill} 生效，业务代码无需显式赋值，
+ * 使用 strict 版本是为了在字段已有值时尊重调用方写入。
  */
 @Component
 public class MyMetaObjectHandler implements MetaObjectHandler {

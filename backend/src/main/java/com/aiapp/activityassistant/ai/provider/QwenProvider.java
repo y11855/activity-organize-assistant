@@ -18,8 +18,8 @@ import java.util.Map;
  * AI 能力（通义千问 Provider）：阿里通义千问适配（DashScope 文本生成 API）。
  * 文档：https://help.aliyun.com/zh/model-studio/developer-reference/use-qwen-by-calling-api
  *
- * <p>当前唯一可用的实现：采用同步阻塞调用并显式设置超时，超时或响应异常统一转为运行时异常，
- * 由上层 Agent 捕获后降级到规则兜底，避免模型不可用时阻塞整条业务流程。</p>
+ * 当前唯一可用的实现：采用同步阻塞调用并显式设置超时，超时或响应异常统一转为运行时异常，
+ * 由上层 Agent 捕获后降级到规则兜底，避免模型不可用时阻塞整条业务流程。
  */
 @Slf4j
 @Component
@@ -45,8 +45,8 @@ public class QwenProvider implements AiProvider {
     /**
      * 单轮对话：以 system + user 两条消息请求 DashScope 并解析纯文本结果。
      *
-     * <p>未配置密钥时直接抛出异常，属于部署配置问题而非临时故障；响应按固定结构解析，
-     * 内容缺失或解析失败都带上原始响应便于排查。</p>
+     * 未配置密钥时直接抛出异常，属于部署配置问题而非临时故障；响应按固定结构解析，
+     * 内容缺失或解析失败都带上原始响应便于排查。
      *
      * @param systemPrompt 系统提示词
      * @param userPrompt 用户输入

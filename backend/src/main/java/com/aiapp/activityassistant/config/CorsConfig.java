@@ -7,8 +7,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 /**
  * Spring Web 跨域配置（CORS）：允许前端跨域访问后端接口。
  *
- * <p>携带 Cookie 时浏览器禁止使用通配 {@code *}，因此这里用 allowedOriginPatterns 匹配任意来源；
- * 预检结果缓存 1 小时，减少 OPTIONS 请求开销。</p>
+ * 携带 Cookie 时浏览器禁止使用通配 {@code *}，因此这里用 allowedOriginPatterns 匹配任意来源；
+ * 预检结果缓存 1 小时，减少 OPTIONS 请求开销。
  */
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {

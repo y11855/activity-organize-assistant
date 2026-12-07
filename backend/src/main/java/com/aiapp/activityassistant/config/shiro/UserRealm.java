@@ -23,10 +23,9 @@ import java.util.Objects;
 
 /**
  * Shiro Realm：
- * <ul>
- *   <li>认证：校验 Redis 中的登录 token（复用 {@link TokenService}），不引入额外会话存储</li>
- *   <li>授权：加载 RBAC 角色与权限；角色权限本身由 RbacService 做 Redis 缓存</li>
- * </ul>
+ *
+ *   认证：校验 Redis 中的登录 token（复用 {@link TokenService}），不引入额外会话存储
+ *   授权：加载 RBAC 角色与权限；角色权限本身由 RbacService 做 Redis 缓存
  */
 @RequiredArgsConstructor
 public class UserRealm extends AuthorizingRealm {
@@ -44,8 +43,8 @@ public class UserRealm extends AuthorizingRealm {
     /**
      * 认证：用 token 反查用户并一次性加载角色与权限，结果作为后续鉴权的唯一数据来源。
      *
-     * <p>token 失效、账号不存在、账号被禁用分别抛不同的 Shiro 异常，由过滤器统一转换为 401 响应；
-     * 已禁用账号即使持有未过期 token 也直接拒绝。</p>
+     * token 失效、账号不存在、账号被禁用分别抛不同的 Shiro 异常，由过滤器统一转换为 401 响应；
+     * 已禁用账号即使持有未过期 token 也直接拒绝。
      */
     @Override
     protected AuthenticationInfo doGetAuthenticationInfo(AuthenticationToken authenticationToken)
@@ -73,7 +72,7 @@ public class UserRealm extends AuthorizingRealm {
     /**
      * 授权：直接复用认证阶段放进 principal 的角色与权限，不再查库。
      *
-     * <p>权限随 token 每次请求重新加载，角色变更在下次请求即生效。</p>
+     * 权限随 token 每次请求重新加载，角色变更在下次请求即生效。
      */
     @Override
     protected AuthorizationInfo doGetAuthorizationInfo(PrincipalCollection principals) {

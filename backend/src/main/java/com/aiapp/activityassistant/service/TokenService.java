@@ -11,8 +11,8 @@ import java.util.Set;
 /**
  * 业务实现：登录 token 的签发、解析与吊销（Redis 存储）。
  *
- * <p>采用「token → 用户 ID」与「用户 → token 集合」双 key 结构：前者支撑请求鉴权，
- * 后者支撑重置密码、禁用、删除账号时一次性吊销该用户的全部会话。</p>
+ * 采用「token → 用户 ID」与「用户 → token 集合」双 key 结构：前者支撑请求鉴权，
+ * 后者支撑重置密码、禁用、删除账号时一次性吊销该用户的全部会话。
  */
 @Service
 @RequiredArgsConstructor
@@ -41,7 +41,7 @@ public class TokenService {
     /**
      * 解析 token → 用户 ID；无效或过期返回 null。
      *
-     * <p>命中即续期，让活跃用户不会因闲置 24 小时被强制下线。</p>
+     * 命中即续期，让活跃用户不会因闲置 24 小时被强制下线。
      */
     public Long resolveUserId(String token) {
         if (token == null || token.isBlank()) {
@@ -59,7 +59,7 @@ public class TokenService {
     /**
      * 吊销单个 token。
      *
-     * <p>同时从用户 token 集合中移除，避免集合无限增长。</p>
+     * 同时从用户 token 集合中移除，避免集合无限增长。
      */
     public void revoke(String token) {
         if (token == null || token.isBlank()) {

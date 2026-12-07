@@ -8,8 +8,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 /**
  * AI 能力（OpenAI Provider）：OpenAI 适配。
  *
- * <p>通过配置项指定接入地址、密钥与模型名，地址可指向任意兼容 OpenAI 协议的网关；
- * 当前调用尚未实现，选择该厂商时会在调用处直接抛出异常，上层需具备降级处理。</p>
+ * 通过配置项指定接入地址、密钥与模型名，地址可指向任意兼容 OpenAI 协议的网关；
+ * 当前调用尚未实现，选择该厂商时会在调用处直接抛出异常，上层需具备降级处理。
  */
 @Component
 public class OpenAiProvider implements AiProvider {

@@ -53,15 +53,14 @@ import java.util.stream.Stream;
 /**
  * 业务实现：活动资料文件服务（小文件直传 + 大文件分片上传，含断点续传与 SHA-256 校验）。
  *
- * <p>存储布局（都相对 app.upload-dir）：</p>
- * <pre>
+ * 存储布局（都相对 app.upload-dir）：
+ *
  * activity-files/{yyyyMM}/{uuid}.{ext}   合并/直传后的最终文件
  * chunks/{uploadId}/meta.json            分片上传会话元数据
  * chunks/{uploadId}/{index}.part         单个分片
- * </pre>
  *
- * <p>分片上传流程：init 建会话 → 客户端查 status 跳过已传分片 → 逐片上传（服务端校验 SHA-256）
- * → merge 按序合并并整体校验。任一环节失败都只影响单个分片，客户端重传该片即可。</p>
+ * 分片上传流程：init 建会话 → 客户端查 status 跳过已传分片 → 逐片上传（服务端校验 SHA-256）
+ * → merge 按序合并并整体校验。任一环节失败都只影响单个分片，客户端重传该片即可。
  */
 @Slf4j
 @Service
@@ -98,8 +97,8 @@ public class FileServiceImpl implements FileService {
     /**
      * 小文件直传：校验大小、扩展名与活动访问权限，落盘后建记录并通知活动成员。
      *
-     * <p>activityId 为空时（如问卷封面）只落盘不建记录，因此不校验活动权限；
-     * 文件大小超过直传阈值时要求改走分片上传。</p>
+     * activityId 为空时（如问卷封面）只落盘不建记录，因此不校验活动权限；
+     * 文件大小超过直传阈值时要求改走分片上传。
      *
      * @throws BusinessException 文件为空、超限、类型不允许或无权访问活动时抛出
      */
@@ -151,7 +150,7 @@ public class FileServiceImpl implements FileService {
     /**
      * 初始化分片上传会话：校验权限与文件大小，生成 uploadId 并写入会话元数据。
      *
-     * <p>分片大小由服务端统一下发，客户端必须按此切分，否则合并时大小校验不通过。</p>
+     * 分片大小由服务端统一下发，客户端必须按此切分，否则合并时大小校验不通过。
      */
     @Override
     public ChunkInitVO initChunk(ChunkInitDTO dto) {
@@ -207,7 +206,7 @@ public class FileServiceImpl implements FileService {
     /**
      * 上传单个分片：校验大小为服务端切分值，并重算 SHA-256 与客户端声明值比对。
      *
-     * <p>校验失败只影响该分片，客户端重传该片即可，不影响其他已上传分片。</p>
+     * 校验失败只影响该分片，客户端重传该片即可，不影响其他已上传分片。
      *
      * @throws BusinessException 会话不存在、越权、序号越界或校验失败时抛出
      */
@@ -251,8 +250,8 @@ public class FileServiceImpl implements FileService {
     /**
      * 合并分片为最终文件，并生成文件记录、通知活动成员。
      *
-     * <p>幂等：会话元数据里已记录 fileId 时直接返回已有记录，重复合并不会产生第二条数据。
-     * 合并时边写边算 SHA-256，得到整文件指纹；合并成功后只清理分片正文，保留会话元数据。</p>
+     * 幂等：会话元数据里已记录 fileId 时直接返回已有记录，重复合并不会产生第二条数据。
+     * 合并时边写边算 SHA-256，得到整文件指纹；合并成功后只清理分片正文，保留会话元数据。
      *
      * @throws BusinessException 会话不存在、越权、分片缺失或合并失败时抛出
      */
@@ -369,7 +368,7 @@ public class FileServiceImpl implements FileService {
     /**
      * 删除文件记录与磁盘文件。
      *
-     * <p>先删物理文件再删记录：物理删除失败只告警，避免记录残留导致列表反复报错。</p>
+     * 先删物理文件再删记录：物理删除失败只告警，避免记录残留导致列表反复报错。
      *
      * @throws BusinessException 非文件上传人、非活动创建人且无文件管理权限时抛出
      */
@@ -428,7 +427,7 @@ public class FileServiceImpl implements FileService {
     /**
      * 上传后同步通知活动创建者与其他参与成员（上传人自己不重复通知）。
      *
-     * <p>通知属于旁路逻辑，单个成员发送失败只告警，不影响上传结果。</p>
+     * 通知属于旁路逻辑，单个成员发送失败只告警，不影响上传结果。
      */
     private void notifyMembers(ActivityFile record) {
         Activity activity = activityService.getById(record.getActivityId());

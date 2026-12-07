@@ -8,8 +8,8 @@ import lombok.EqualsAndHashCode;
 /**
  * MyBatis-Plus 实体：系统日志（对应表 sys_log）
  *
- * <p>所有日志统一落一张表，通过 {@link #logType} 区分操作、登录、接口、异常与审计，
- * 由日志拦截器异步写入，管理端按类型分 Tab 查询。</p>
+ * 所有日志统一落一张表，通过 {@link #logType} 区分操作、登录、接口、异常与审计，
+ * 由日志拦截器异步写入，管理端按类型分 Tab 查询。
  */
 @Data
 @EqualsAndHashCode(callSuper = true)

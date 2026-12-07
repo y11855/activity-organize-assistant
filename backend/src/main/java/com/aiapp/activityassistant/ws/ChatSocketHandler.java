@@ -23,9 +23,9 @@ import java.util.concurrent.CopyOnWriteArraySet;
 /**
  * 聊天 WebSocket 处理器：按活动分组（房间）推送消息。
  *
- * <p>广播走 Redis 发布订阅，而不是直接遍历本机连接：
+ * 广播走 Redis 发布订阅，而不是直接遍历本机连接：
  * Nginx 后面可能有多个后端实例，消息发布到 Redis 频道后，
- * 每个实例只推送自己持有的连接，保证多实例下也能收到。</p>
+ * 每个实例只推送自己持有的连接，保证多实例下也能收到。
  */
 @Slf4j
 @Component
@@ -47,7 +47,7 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
     /**
      * 连接建立后把会话加入活动对应的房间。
      *
-     * <p>房间按活动主键隔离，会话集合使用写时复制以支持推送时的并发遍历。</p>
+     * 房间按活动主键隔离，会话集合使用写时复制以支持推送时的并发遍历。
      */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {

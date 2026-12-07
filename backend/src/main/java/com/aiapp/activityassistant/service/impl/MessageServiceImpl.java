@@ -47,7 +47,7 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
     /**
      * 发送活动讨论提醒，同一活动存在未读提醒时直接跳过。
      *
-     * <p>通知正文压缩为单行并截断 120 字，保证列表页排版稳定。</p>
+     * 通知正文压缩为单行并截断 120 字，保证列表页排版稳定。
      */
     @Override
     public void sendDiscussionNotice(Long userId, Long activityId, String activityTitle,

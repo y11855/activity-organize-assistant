@@ -27,8 +27,8 @@ import java.util.zip.ZipOutputStream;
 /**
  * 业务实现：文件下载的具体逻辑（HTTP Range 断点续传、ETag 校验与流式打包）。
  *
- * <p>断点续传依赖标准 HTTP Range：客户端带 {@code Range: bytes=start-} 时返回 206 与 Content-Range，
- * 暂停后再次请求即可从断点继续；同时返回 ETag（文件 SHA-256）与 Accept-Ranges，浏览器可做缓存与多段并发下载。</p>
+ * 断点续传依赖标准 HTTP Range：客户端带 {@code Range: bytes=start-} 时返回 206 与 Content-Range，
+ * 暂停后再次请求即可从断点继续；同时返回 ETag（文件 SHA-256）与 Accept-Ranges，浏览器可做缓存与多段并发下载。
  */
 @Slf4j
 @Service
@@ -42,8 +42,8 @@ public class FileDownloadServiceImpl implements FileDownloadService {
     /**
      * 输出单个文件，支持 ETag 协商缓存与单段 Range 断点续传。
      *
-     * <p>响应状态码语义：304 表示 ETag 未变、客户端可直接用本地缓存；
-     * 416 表示请求的起始位置越界；206 表示返回部分内容；其余情况返回 200 全量内容。</p>
+     * 响应状态码语义：304 表示 ETag 未变、客户端可直接用本地缓存；
+     * 416 表示请求的起始位置越界；206 表示返回部分内容；其余情况返回 200 全量内容。
      *
      * @throws IOException 文件读取或响应流写出失败时抛出
      */

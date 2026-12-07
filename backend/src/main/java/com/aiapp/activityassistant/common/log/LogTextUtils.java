@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 /**
  * 日志文本处理工具：截断超长内容、脱敏敏感字段。
  *
- * <p>日志表字段有限，且不应保存密码等凭据，因此写入前统一走这里处理。</p>
+ * 日志表字段有限，且不应保存密码等凭据，因此写入前统一走这里处理。
  */
 public final class LogTextUtils {
 

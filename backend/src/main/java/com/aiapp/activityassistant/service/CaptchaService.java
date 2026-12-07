@@ -15,8 +15,8 @@ import java.util.Base64;
 /**
  * 业务实现：图形验证码服务（防暴力破解）。
  *
- * <p>生成 base64 图片，答案存 Redis，2 分钟过期，校验后立即删除（一次性）。
- * 邮箱验证码见 {@link EmailCodeService}。</p>
+ * 生成 base64 图片，答案存 Redis，2 分钟过期，校验后立即删除（一次性）。
+ * 邮箱验证码见 {@link EmailCodeService}。
  */
 @Service
 @RequiredArgsConstructor
@@ -30,7 +30,7 @@ public class CaptchaService {
     /**
      * 生成图形验证码，返回 key + base64 图片。
      *
-     * <p>答案统一按小写存储，校验时忽略大小写，降低用户输入成本。</p>
+     * 答案统一按小写存储，校验时忽略大小写，降低用户输入成本。
      */
     public CaptchaVO generateImageCaptcha() {
         LineCaptcha captcha = CaptchaUtil.createLineCaptcha(120, 40, 4, 20);

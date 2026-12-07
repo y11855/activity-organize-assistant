@@ -18,8 +18,8 @@ import java.util.Objects;
 /**
  * 业务实现：认证领域（登录签发 token、注册、登出、当前用户信息）。
  *
- * <p>密码在传输过程中始终是 RSA 密文，本类负责解密后再用 BCrypt 校验与入库；
- * 登录成功后签发 Redis token，密码变更或账号被禁用时统一吊销该用户的全部 token。</p>
+ * 密码在传输过程中始终是 RSA 密文，本类负责解密后再用 BCrypt 校验与入库；
+ * 登录成功后签发 Redis token，密码变更或账号被禁用时统一吊销该用户的全部 token。
  */
 @Service
 @RequiredArgsConstructor
@@ -38,7 +38,7 @@ public class AuthService {
     /**
      * 密码登录：先校验图形验证码 → 解密前端传来的密码密文 → 校验用户名密码 → 签发 token。
      *
-     * <p>账号被禁用时直接拒绝，避免已禁用账号通过密码登录绕过后台封禁。</p>
+     * 账号被禁用时直接拒绝，避免已禁用账号通过密码登录绕过后台封禁。
      */
     public LoginVO login(LoginDTO dto) {
         captchaService.verifyImageCaptcha(dto.getCaptchaKey(), dto.getCaptchaCode());

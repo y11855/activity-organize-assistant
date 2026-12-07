@@ -620,6 +620,9 @@ export interface DashboardOverviewVO {
   recentEvents: DashboardEventItem[]
 }
 
+/** 聊天消息类型：text 文本、image 图片、voice 语音 */
+export type ChatMessageType = 'text' | 'image' | 'voice'
+
 /** 活动群聊消息 */
 export interface ChatMessageVO {
   /** 消息 ID */
@@ -630,8 +633,14 @@ export interface ChatMessageVO {
   senderId: string
   /** 发送人昵称 */
   senderName: string
-  /** 消息正文 */
+  /** 消息类型：text 文本、image 图片、voice 语音 */
+  type: ChatMessageType
+  /** 消息正文；图片/语音消息可作为补充说明 */
   content: string
+  /** 图片或语音的访问地址（文本消息为空） */
+  mediaUrl?: string
+  /** 语音时长（秒），仅语音消息有值 */
+  duration?: number
   /** 发送时间 */
   createTime: string
 }

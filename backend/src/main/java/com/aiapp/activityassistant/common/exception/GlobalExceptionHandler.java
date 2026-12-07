@@ -24,8 +24,8 @@ import java.util.stream.Collectors;
  * 全局异常处理：响应体沿用 {@link Result}，同时让 HTTP 状态码与业务码保持一致，
  * 便于网关、日志、监控与浏览器按标准状态码判断成败。
  *
- * <p>处理顺序按异常具体程度匹配，兜底的 {@link #handleException(Exception)} 只暴露
- * 「服务器内部错误」，真实堆栈仅进日志，避免泄露实现细节。</p>
+ * 处理顺序按异常具体程度匹配，兜底的 {@link #handleException(Exception)} 只暴露
+ * 「服务器内部错误」，真实堆栈仅进日志，避免泄露实现细节。
  */
 @Slf4j
 @RestControllerAdvice

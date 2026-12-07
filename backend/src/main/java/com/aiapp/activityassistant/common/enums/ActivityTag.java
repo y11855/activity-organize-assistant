@@ -3,8 +3,8 @@ package com.aiapp.activityassistant.common.enums;
 /**
  * 活动属性标签：创建活动时由发起人必选，发布后报名问卷页展示，并作为推荐算法的兴趣维度。
  *
- * <p>枚举名与 code 解耦（如 {@code PUBLIC_WELFARE} 对应 {@code public_welfare}），
- * 数据库只存 code，前端展示 label；新增标签需同步推荐侧的维度配置。</p>
+ * 枚举名与 code 解耦（如 {@code PUBLIC_WELFARE} 对应 {@code public_welfare}），
+ * 数据库只存 code，前端展示 label；新增标签需同步推荐侧的维度配置。
  */
 public enum ActivityTag {
 

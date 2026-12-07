@@ -4,6 +4,7 @@ import com.aiapp.activityassistant.common.result.Result;
 import com.aiapp.activityassistant.dto.ChatMessageDTO;
 import com.aiapp.activityassistant.service.ChatService;
 import com.aiapp.activityassistant.vo.ChatMessageVO;
+import com.aiapp.activityassistant.vo.FileUploadVO;
 import com.aiapp.activityassistant.ws.ChatSocketHandler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -17,15 +18,16 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
 /**
- * Spring Web 控制器：活动群聊，历史记录走 REST，实时消息走 WebSocket 广播。
+ * Spring Web 控制器：活动群聊，历史记录与媒体上传走 REST，实时消息走 WebSocket 广播。
  *
- * <p>要求 {@code activity:view} 权限；仅活动发起人与参与成员可进入对应群聊。
- * REST 接口只负责消息持久化与历史拉取，在线推送由 {@link ChatSocketHandler} 完成，
- * 未在线的成员下次拉取历史时补齐。</p>
+ * 要求 {@code activity:view} 权限；仅活动发起人与参与成员可进入对应群聊。
+ * 聊天记录不落数据库：最近消息存 Redis，图片与语音只落盘并返回访问地址；
+ * 在线推送由 {@link ChatSocketHandler} 完成，未在线的成员下次拉取历史时补齐。
  */
 @Tag(name = "活动群聊")
 @RestController
@@ -40,8 +42,8 @@ public class ChatController {
     /**
      * 拉取活动聊天记录。
      *
-     * <p>按时间正序返回最近若干条消息，用于进入群聊时补齐历史；数量由 {@code limit}
-     * 控制，缺省 50 条。</p>
+     * 按时间正序返回最近若干条消息，用于进入群聊时补齐历史；数量由 {@code limit}
+     * 控制，缺省 50 条，数据来自 Redis 中每个活动的最近消息列表。
      *
      * @param id 活动主键
      * @param limit 拉取条数
@@ -55,20 +57,39 @@ public class ChatController {
     }
 
     /**
-     * 发送聊天消息。
+     * 发送聊天消息（文本 / 图片 / 语音）。
      *
-     * <p>先落库再广播：内容去除首尾空白后持久化，随后推送给该活动当前在线的所有会话，
-     * 广播失败不影响落库结果；消息是活动群聊的共享数据，不额外做发送者身份校验。</p>
+     * 先写入 Redis 最近消息列表再广播，不落数据库；广播失败不影响发送结果。
+     * 图片与语音需先调用 {@link #uploadMedia} 上传拿到地址，再把地址放入 {@code mediaUrl}。
      *
      * @param id 活动主键
-     * @param dto 消息内容
-     * @return 已持久化的消息视图对象
+     * @param dto 消息内容与类型
+     * @return 已写入的消息视图对象
      */
-    @Operation(summary = "发送聊天消息（保存后通过 WebSocket 广播给在线成员）")
+    @Operation(summary = "发送聊天消息（文本/图片/语音，保存到 Redis 后通过 WebSocket 广播）")
     @PostMapping("/{id}/chat/messages")
     public Result<ChatMessageVO> send(@PathVariable Long id, @Valid @RequestBody ChatMessageDTO dto) {
-        ChatMessageVO message = chatService.send(id, dto.getContent().trim());
+        ChatMessageVO message = chatService.send(id, dto);
         chatSocketHandler.broadcast(id, message);
         return Result.success(message);
+    }
+
+    /**
+     * 上传聊天媒体（小图片或短语音）。
+     *
+     * 图片限 2MB、语音限 5MB；文件只落盘到 {@code /api/uploads/chat-media}，
+     * 不创建数据库记录。返回的 {@code url} 即为发送消息时的 {@code mediaUrl}。
+     *
+     * @param id 活动主键
+     * @param kind 媒体类型：image 图片 / voice 语音
+     * @param file 媒体文件
+     * @return 上传结果，含访问地址与文件大小
+     */
+    @Operation(summary = "上传聊天图片或语音（图片≤2MB，语音≤5MB，不落库）")
+    @PostMapping("/{id}/chat/media")
+    public Result<FileUploadVO> uploadMedia(@PathVariable Long id,
+            @RequestParam("kind") String kind,
+            @RequestParam("file") MultipartFile file) {
+        return Result.success(chatService.uploadMedia(id, kind, file));
     }
 }

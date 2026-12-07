@@ -38,7 +38,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
     /**
      * 订阅 activity:chat:channel:* 下的所有活动频道。
      *
-     * <p>多实例部署时由 Redis 发布订阅做广播，保证任一节点收到的聊天消息能推给所有在线连接。</p>
+     * 多实例部署时由 Redis 发布订阅做广播，保证任一节点收到的聊天消息能推给所有在线连接。
      */
     @Bean
     public RedisMessageListenerContainer chatMessageListenerContainer() {

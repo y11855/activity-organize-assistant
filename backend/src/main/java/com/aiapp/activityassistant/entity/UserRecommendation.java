@@ -10,7 +10,7 @@ import java.time.LocalDateTime;
 
 /**
  * MyBatis-Plus 实体：用户兴趣得分（对应表 user_recommendation）
- * <p>由 Flink 作业消费 Kafka 用户行为流实时写入，后端只读，用于生成推荐列表</p>
+ * 由 Flink 作业消费 Kafka 用户行为流实时写入，后端只读，用于生成推荐列表
  */
 @Data
 @TableName("user_recommendation")

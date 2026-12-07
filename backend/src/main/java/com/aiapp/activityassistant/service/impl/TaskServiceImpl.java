@@ -37,8 +37,8 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：任务分工领域的具体逻辑（权限校验、派发、完成与缓存失效）。
  *
- * <p>任务的任何写操作都要失效活动详情缓存，否则详情页会继续展示旧的任务列表；
- * 完成动作额外上报事件，供大屏实时动态使用。</p>
+ * 任务的任何写操作都要失效活动详情缓存，否则详情页会继续展示旧的任务列表；
+ * 完成动作额外上报事件，供大屏实时动态使用。
  */
 @Slf4j
 @Service
@@ -66,7 +66,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     /**
      * 派发单个任务，初始状态为待开始（0）。
      *
-     * <p>需要任务管理权限；落库后立即清除活动详情缓存。</p>
+     * 需要任务管理权限；落库后立即清除活动详情缓存。
      */
     @Override
     public Long assign(TaskAssignDTO dto) {
@@ -130,7 +130,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     /**
      * 分页查询当前用户被分配的任务，按状态与截止时间升序排列。
      *
-     * <p>活动标题批量补齐，避免逐条查询活动表。</p>
+     * 活动标题批量补齐，避免逐条查询活动表。
      */
     @Override
     public PageVO<MyTaskVO> listMine(Integer status, PageQuery query) {
@@ -171,8 +171,8 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     /**
      * 扫描并提醒即将到期的任务，每条任务只提醒一次。
      *
-     * <p>未指定负责人的任务直接打上提醒标记，避免每分钟被重复扫到；
-     * 发送失败的不打标记，留给下一轮调度兜底重试。</p>
+     * 未指定负责人的任务直接打上提醒标记，避免每分钟被重复扫到；
+     * 发送失败的不打标记，留给下一轮调度兜底重试。
      *
      * @return 本轮成功提醒的任务数
      */

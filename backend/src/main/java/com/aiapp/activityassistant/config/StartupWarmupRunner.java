@@ -18,8 +18,8 @@ import java.util.List;
 /**
  * Spring Boot 启动预热（ApplicationRunner）：把高频读取的数据提前写入 Redis（内存数据库），
  * 避免用户首次请求时集中查库。
- * <p>1. 启用用户的 RBAC 角色/权限码缓存（每个请求都会用到，30 分钟过期）<br>
- * 2. 活动创建人的大屏概览基线（供数据大屏首屏秒开）</p>
+ * 1. 启用用户的 RBAC 角色/权限码缓存（每个请求都会用到，30 分钟过期）
+ * 2. 活动创建人的大屏概览基线（供数据大屏首屏秒开）
  */
 @Slf4j
 @Component
@@ -34,7 +34,7 @@ public class StartupWarmupRunner implements ApplicationRunner {
     /**
      * 启动完成后串行预热：先刷启用用户的 RBAC 角色/权限缓存，再逐个大屏归属人构建概览基线。
      *
-     * <p>全部异常内部消化，预热失败不阻断启动，首次访问时会按需回源加载。</p>
+     * 全部异常内部消化，预热失败不阻断启动，首次访问时会按需回源加载。
      */
     @Override
     public void run(ApplicationArguments args) {

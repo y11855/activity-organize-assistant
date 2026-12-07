@@ -3,8 +3,8 @@ package com.aiapp.activityassistant.ai;
 /**
  * AI 能力：AI 消息体（多轮对话的角色与内容）。
  *
- * <p>角色取值与主流大模型协议保持一致（system、user、assistant），
- * 通过静态工厂方法构造，避免手写角色字符串导致拼写错误。</p>
+ * 角色取值与主流大模型协议保持一致（system、user、assistant），
+ * 通过静态工厂方法构造，避免手写角色字符串导致拼写错误。
  *
  * @param role 消息角色
  * @param content 消息正文

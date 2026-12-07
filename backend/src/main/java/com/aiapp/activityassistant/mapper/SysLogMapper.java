@@ -15,8 +15,8 @@ import java.util.List;
 /**
  * MyBatis-Plus Mapper：系统日志表（sys_log）的数据访问接口。
  *
- * <p>概览统计用一条聚合 SQL 完成，避免多次往返数据库；清空操作为物理删除，
- * 防止日志数据越积越多。</p>
+ * 概览统计用一条聚合 SQL 完成，避免多次往返数据库；清空操作为物理删除，
+ * 防止日志数据越积越多。
  */
 @Mapper
 public interface SysLogMapper extends BaseMapper<SysLog> {
@@ -24,7 +24,7 @@ public interface SysLogMapper extends BaseMapper<SysLog> {
     /**
      * 概览统计：一次查询返回六项核心指标。
      *
-     * <p>在线用户以「近 30 分钟产生过日志的去重用户数」近似，无需额外维护在线状态。</p>
+     * 在线用户以「近 30 分钟产生过日志的去重用户数」近似，无需额外维护在线状态。
      */
     @Select("""
             SELECT
@@ -48,11 +48,11 @@ public interface SysLogMapper extends BaseMapper<SysLog> {
     /**
      * 热门活动 Top10：统计活动详情的访问次数。
      *
-     * <p>用户查看活动有两个入口，必须合并统计，否则从报名问卷进入的活动不会出现在榜单：
+     * 用户查看活动有两个入口，必须合并统计，否则从报名问卷进入的活动不会出现在榜单：
      * 1. 活动详情页 /activities/{id}
-     * 2. 报名问卷页 /questionnaires/{id}，通过 questionnaire.activity_id 归到所属活动</p>
+     * 2. 报名问卷页 /questionnaires/{id}，通过 questionnaire.activity_id 归到所属活动
      *
-     * <p>时间范围由服务层限制在 1-90 天内，避免全表扫描。</p>
+     * 时间范围由服务层限制在 1-90 天内，避免全表扫描。
      */
     @Select("""
             WITH activity_views AS (
@@ -101,9 +101,9 @@ public interface SysLogMapper extends BaseMapper<SysLog> {
     /**
      * 相关推荐：访问过目标活动的用户，还共同访问过哪些活动。
      *
-     * <p>先把“活动详情页 + 报名问卷页”统一归一为 (activity_id, user_id) 访问记录，
+     * 先把“活动详情页 + 报名问卷页”统一归一为 (activity_id, user_id) 访问记录，
      * 再按用户找共同访问的其他活动；用 COUNT(DISTINCT user_id) 作为共同访问人数，
-     * 天然去重、避免同一用户多次刷新抬高权重。</p>
+     * 天然去重、避免同一用户多次刷新抬高权重。
      */
     @Select("""
             WITH activity_views AS (

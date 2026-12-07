@@ -19,9 +19,9 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * 幂等控制（请求体缓存过滤器）：缓存 JSON 请求体并计算 SHA-256 摘要。
- * <p>请求体在 Servlet 流中只能读一次，而幂等拦截器需要先读请求体算摘要、
- * 控制器随后还要反序列化，因此在这里提前读出字节并包装成可重复读取的请求。</p>
- * <p>只处理 application/json，文件上传等大请求体不参与缓存。</p>
+ * 请求体在 Servlet 流中只能读一次，而幂等拦截器需要先读请求体算摘要、
+ * 控制器随后还要反序列化，因此在这里提前读出字节并包装成可重复读取的请求。
+ * 只处理 application/json，文件上传等大请求体不参与缓存。
  */
 @Component
 public class CachedBodyFilter extends OncePerRequestFilter {
@@ -38,7 +38,7 @@ public class CachedBodyFilter extends OncePerRequestFilter {
     /**
      * 提前读出 JSON 请求体，计算摘要并缓存原文，再把可重复读的包装请求交给后续链路。
      *
-     * <p>非 JSON 请求（文件上传、表单）直接放行，既避免大报文占内存，也不影响原有读取逻辑。</p>
+     * 非 JSON 请求（文件上传、表单）直接放行，既避免大报文占内存，也不影响原有读取逻辑。
      */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)

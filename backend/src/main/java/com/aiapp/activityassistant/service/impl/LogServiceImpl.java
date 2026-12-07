@@ -45,7 +45,7 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
     /**
      * 异步写入日志，异常在方法内吞掉。
      *
-     * <p>由日志切面调用，必须保证主流程不被写日志的失败影响。</p>
+     * 由日志切面调用，必须保证主流程不被写日志的失败影响。
      */
     @Override
     @Async
@@ -101,7 +101,7 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
     /**
      * 行为分析：热门活动 Top10 与 0-23 点活跃度分布。
      *
-     * <p>统计天数收敛到 1 至 90 天；没有日志的小时补 0，保证前端折线图连续。</p>
+     * 统计天数收敛到 1 至 90 天；没有日志的小时补 0，保证前端折线图连续。
      */
     @Override
     public LogBehaviorVO behavior(int days) {

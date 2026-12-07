@@ -23,10 +23,10 @@ import java.util.Map;
 /**
  * Shiro 2.0 鉴权配置（适配 Spring Boot 3 / Jakarta EE 9+）。
  *
- * <p>认证：{@link BearerTokenFilter} 解析 Bearer token，交给 {@link UserRealm} 校验 Redis 会话，
- * 全程不创建 Shiro Session（无状态）。</p>
- * <p>授权：{@code @RequiresPermissions} 方法级鉴权，权限来自 RBAC 五表，
- * 数据级权限（活动创建者 / manage 权限）仍由业务层 checkAccess / checkManage 负责。</p>
+ * 认证：{@link BearerTokenFilter} 解析 Bearer token，交给 {@link UserRealm} 校验 Redis 会话，
+ * 全程不创建 Shiro Session（无状态）。
+ * 授权：{@code @RequiresPermissions} 方法级鉴权，权限来自 RBAC 五表，
+ * 数据级权限（活动创建者 / manage 权限）仍由业务层 checkAccess / checkManage 负责。
  */
 @Configuration
 public class ShiroConfig {
@@ -63,7 +63,7 @@ public class ShiroConfig {
     /**
      * 过滤器链：维护免登录白名单，其余路径统一走 bearer 认证。
      *
-     * <p>用 LinkedHashMap 保证注册顺序，具体路径必须排在通配规则之前，否则白名单会被覆盖。</p>
+     * 用 LinkedHashMap 保证注册顺序，具体路径必须排在通配规则之前，否则白名单会被覆盖。
      */
     @Bean
     public ShiroFilterFactoryBean shiroFilterFactoryBean(DefaultWebSecurityManager securityManager) {

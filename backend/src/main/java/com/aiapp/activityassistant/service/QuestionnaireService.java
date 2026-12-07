@@ -16,8 +16,8 @@ import java.util.List;
 /**
  * 业务接口：报名问卷领域的能力定义。
  *
- * <p>问卷分两类：报名问卷（type=1）与活动反馈问卷（type=2）。状态为草稿、已发布（1）、已截止（2）。
- * 点赞与停留行为会上报 Kafka，由 Flink 聚合兴趣标签后驱动「为你推荐」。</p>
+ * 问卷分两类：报名问卷（type=1）与活动反馈问卷（type=2）。状态为草稿、已发布（1）、已截止（2）。
+ * 点赞与停留行为会上报 Kafka，由 Flink 聚合兴趣标签后驱动「为你推荐」。
  */
 public interface QuestionnaireService extends IService<Questionnaire> {
 
@@ -29,14 +29,14 @@ public interface QuestionnaireService extends IService<Questionnaire> {
     /**
      * 发布问卷。
      *
-     * <p>发布后即可被所有登录用户查看与填写。</p>
+     * 发布后即可被所有登录用户查看与填写。
      */
     void publish(Long id);
 
     /**
      * 截止问卷。
      *
-     * <p>截止后不再接受新的答卷提交，但已提交数据仍可查询与导出。</p>
+     * 截止后不再接受新的答卷提交，但已提交数据仍可查询与导出。
      */
     void close(Long id);
 
@@ -88,7 +88,7 @@ public interface QuestionnaireService extends IService<Questionnaire> {
     /**
      * 分页查询为当前用户推荐的活动问卷（依据 Flink 聚合的兴趣标签）。
      *
-     * <p>兴趣标签缺失时退回热门/最新问卷，保证推荐位不为空。</p>
+     * 兴趣标签缺失时退回热门/最新问卷，保证推荐位不为空。
      */
     PageVO<QuestionnaireVO> listRecommended(PageQuery query);
 
@@ -100,7 +100,7 @@ public interface QuestionnaireService extends IService<Questionnaire> {
     /**
      * 提交答卷。
      *
-     * <p>同一用户对同一问卷只允许提交一次，重复提交按更新处理或直接拒绝。</p>
+     * 同一用户对同一问卷只允许提交一次，重复提交按更新处理或直接拒绝。
      */
     void submitResponse(Long id, ResponseSubmitDTO dto);
 

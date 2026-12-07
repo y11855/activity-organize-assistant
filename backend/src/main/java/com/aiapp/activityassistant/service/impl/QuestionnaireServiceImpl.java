@@ -49,8 +49,8 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：报名问卷领域的具体逻辑（生成、发布、答卷提交、统计与 Excel 导出）。
  *
- * <p>问卷分报名问卷（type=1）与活动反馈问卷（type=2）：前者随活动发布生成、活动结束自动截止，
- * 后者在活动结束后由用户填写。点赞与浏览行为会上报 Kafka，由 Flink 聚合兴趣标签供推荐使用。</p>
+ * 问卷分报名问卷（type=1）与活动反馈问卷（type=2）：前者随活动发布生成、活动结束自动截止，
+ * 后者在活动结束后由用户填写。点赞与浏览行为会上报 Kafka，由 Flink 聚合兴趣标签供推荐使用。
  */
 @Service
 @RequiredArgsConstructor
@@ -219,8 +219,8 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     /**
      * 提交答卷：同一用户对同一问卷只保留一条记录，重复提交按更新处理。
      *
-     * <p>报名问卷在活动结束时间到达后即拒绝提交，与定时任务自动截止形成双保险；
-     * 提交成功后向活动创建人的大屏推送报名事件。</p>
+     * 报名问卷在活动结束时间到达后即拒绝提交，与定时任务自动截止形成双保险；
+     * 提交成功后向活动创建人的大屏推送报名事件。
      *
      * @throws BusinessException 问卷不存在、未发布、已截止或活动已结束时抛出
      */
@@ -532,8 +532,8 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     /**
      * 按兴趣标签推荐活动问卷：取兴趣得分最高的 3 个标签，匹配他人创建且仍在进行的活动。
      *
-     * <p>冷启动（无兴趣标签）直接返回空，而不是退化为「最新发布」，
-     * 否则推荐结果会与全部已发布列表完全重合、失去推荐意义；已报名的问卷也会被排除。</p>
+     * 冷启动（无兴趣标签）直接返回空，而不是退化为「最新发布」，
+     * 否则推荐结果会与全部已发布列表完全重合、失去推荐意义；已报名的问卷也会被排除。
      */
     @Override
     public PageVO<QuestionnaireVO> listRecommended(PageQuery query) {
@@ -585,7 +585,7 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     /**
      * 上报浏览/点赞行为到 Kafka，供 Flink 计算兴趣标签。
      *
-     * <p>属于旁路数据采集：类型不合法或问卷不存在时静默丢弃，不回传错误。</p>
+     * 属于旁路数据采集：类型不合法或问卷不存在时静默丢弃，不回传错误。
      */
     @Override
     public void reportBehavior(BehaviorReportDTO dto) {

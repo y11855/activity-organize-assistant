@@ -9,8 +9,8 @@ import java.util.List;
 /**
  * 业务接口：用户领域的能力定义。
  *
- * <p>只提供按账号标识精确查询与成员选择器所需的基础能力，
- * 登录、注册等编排逻辑位于 {@link AuthService}，后台管理位于 {@link RbacService}。</p>
+ * 只提供按账号标识精确查询与成员选择器所需的基础能力，
+ * 登录、注册等编排逻辑位于 {@link AuthService}，后台管理位于 {@link RbacService}。
  */
 public interface UserService extends IService<User> {
 

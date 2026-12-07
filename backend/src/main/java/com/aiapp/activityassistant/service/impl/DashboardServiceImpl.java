@@ -33,8 +33,8 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：数据大屏领域的具体逻辑（Redis 缓存与实时动态聚合），所有查询都以传入 userId 为归属人，不返回他人数据。
  *
- * <p>概览走缓存（TTL 与前端轮询间隔对齐），实时动态存 Redis List 并截断长度，
- * 保证大屏在高频轮询下依然只有一次数据库回源。</p>
+ * 概览走缓存（TTL 与前端轮询间隔对齐），实时动态存 Redis List 并截断长度，
+ * 保证大屏在高频轮询下依然只有一次数据库回源。
  */
 @Service
 @RequiredArgsConstructor
@@ -73,7 +73,7 @@ public class DashboardServiceImpl implements DashboardService {
     /**
      * 追加一条实时动态到用户维度的 Redis List，并失效该用户的概览缓存。
      *
-     * <p>List 只保留最近若干条，避免长期运行后无限增长。</p>
+     * List 只保留最近若干条，避免长期运行后无限增长。
      */
     @Override
     public void recordEvent(Long ownerId, String type, String content) {
@@ -88,7 +88,7 @@ public class DashboardServiceImpl implements DashboardService {
     /**
      * 构建大屏概览：活动状态分布、报名总量与趋势、任务完成率、待办/提醒/未读数与实时动态。
      *
-     * <p>多次查询后统一在内存聚合，避免按状态逐条查库导致 N+1。</p>
+     * 多次查询后统一在内存聚合，避免按状态逐条查库导致 N+1。
      */
     private DashboardOverviewVO build(Long userId) {
         // 1. 我创建的活动：一次查询后内存统计，避免逐状态查库

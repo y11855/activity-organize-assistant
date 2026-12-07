@@ -30,8 +30,8 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：定时提醒领域的具体逻辑（幂等创建、到期触发、失败重试与事件发布）。
  *
- * <p>状态取值为：0 待触发、1 已发送、2 已取消、3 发送失败。调度器每轮处理「已到期待触发」
- * 与「发送失败但未达重试上限」两类记录，达到上限后不再被捞起，避免无限重试。</p>
+ * 状态取值为：0 待触发、1 已发送、2 已取消、3 发送失败。调度器每轮处理「已到期待触发」
+ * 与「发送失败但未达重试上限」两类记录，达到上限后不再被捞起，避免无限重试。
  */
 @Slf4j
 @Service
@@ -50,8 +50,8 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
     /**
      * 创建提醒，初始状态为待触发。
      *
-     * <p>活动成员即可创建，未指定目标用户时默认发给自己；
-     * 幂等键由「活动 + 目标用户 + 触发时间 + 标题」生成，重复提交不会产生多条提醒。</p>
+     * 活动成员即可创建，未指定目标用户时默认发给自己；
+     * 幂等键由「活动 + 目标用户 + 触发时间 + 标题」生成，重复提交不会产生多条提醒。
      */
     @Override
     public Long create(ReminderCreateDTO dto) {
@@ -108,7 +108,7 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
     /**
      * 更新提醒的标题、内容或触发时间，仅待触发状态可改。
      *
-     * <p>任一字段变更后重新生成幂等键，否则新时间与旧键不匹配会影响去重。</p>
+     * 任一字段变更后重新生成幂等键，否则新时间与旧键不匹配会影响去重。
      *
      * @throws BusinessException 提醒不存在或状态不允许修改时抛出
      */
@@ -174,8 +174,8 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
     /**
      * 扫描并触发到期提醒，由调度器周期性调用。
      *
-     * <p>通过工具调度器统一发送站内信（内部保证幂等与同步重试）；
-     * 发送成功置为已发送并上报事件，失败则累加重试次数并置为发送失败。</p>
+     * 通过工具调度器统一发送站内信（内部保证幂等与同步重试）；
+     * 发送成功置为已发送并上报事件，失败则累加重试次数并置为发送失败。
      */
     @Override
     public void triggerDueReminders() {

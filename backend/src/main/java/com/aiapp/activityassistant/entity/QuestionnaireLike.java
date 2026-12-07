@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 
 /**
  * MyBatis-Plus 实体：问卷点赞（对应表 questionnaire_like）
- * <p>取消点赞为物理删除，因此不继承 BaseEntity（无逻辑删除字段）</p>
+ * 取消点赞为物理删除，因此不继承 BaseEntity（无逻辑删除字段）
  */
 @Data
 @TableName("questionnaire_like")

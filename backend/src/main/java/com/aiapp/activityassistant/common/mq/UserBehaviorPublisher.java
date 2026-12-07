@@ -14,7 +14,7 @@ import java.util.Map;
 /**
  * 用户行为采集生产者：把「问卷页停留」与「点赞」写入 Kafka，供 Flink 实时聚合兴趣得分。
  *
- * <p>Kafka 不可用时只记日志丢弃该条行为，绝不影响报名、点赞等主流程。</p>
+ * Kafka 不可用时只记日志丢弃该条行为，绝不影响报名、点赞等主流程。
  */
 @Slf4j
 @Component
@@ -36,7 +36,7 @@ public class UserBehaviorPublisher {
     /**
      * 上报一条用户行为。
      *
-     * <p>异步投递，不阻塞调用方；未登录（userId 为空）时直接跳过，避免污染推荐数据。</p>
+     * 异步投递，不阻塞调用方；未登录（userId 为空）时直接跳过，避免污染推荐数据。
      *
      * @param userId          用户 ID
      * @param questionnaireId 问卷 ID

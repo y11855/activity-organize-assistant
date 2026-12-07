@@ -11,8 +11,8 @@ import org.springframework.stereotype.Component;
 /**
  * AI 能力（Provider 路由）：根据 application.yml 中 activity-assistant.ai.provider 动态选择实现
  *
- * <p>三种实现在启动时全部注入，切换厂商只需改配置而无需改动调用方；
- * 配置值大小写不敏感，取值非法时抛出业务异常而非静默降级，便于尽早暴露配置错误。</p>
+ * 三种实现在启动时全部注入，切换厂商只需改配置而无需改动调用方；
+ * 配置值大小写不敏感，取值非法时抛出业务异常而非静默降级，便于尽早暴露配置错误。
  */
 @Component
 public class AiProviderRouter {

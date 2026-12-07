@@ -32,9 +32,9 @@ public class IdempotentInterceptor implements HandlerInterceptor {
     /**
      * 对标注 {@code @Idempotent} 的方法做 Redis 原子抢占。
      *
-     * <p>未标注注解或非控制器方法的请求直接放行；抢占失败抛
+     * 未标注注解或非控制器方法的请求直接放行；抢占失败抛
      * {@code ResultCode.FREQUENT_OPERATION}，由全局异常处理器转成 429。
-     * 注意此处强依赖 {@link UserContext}，因此必须排在 Shiro 认证之后执行。</p>
+     * 注意此处强依赖 {@link UserContext}，因此必须排在 Shiro 认证之后执行。
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {

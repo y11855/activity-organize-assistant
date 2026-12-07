@@ -62,9 +62,9 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：活动领域的具体逻辑（权限校验、详情缓存、AI 草稿与发布编排）。
  *
- * <p>状态机：待策划（0）→ 策划中（1）→ 待确认（5）→ 执行中（2）→ 已完成（3），
+ * 状态机：待策划（0）→ 策划中（1）→ 待确认（5）→ 执行中（2）→ 已完成（3），
  * 任意非生成中状态均可转为已取消（4）。详情读取带 Redis 缓存，所有写操作后必须失效缓存，
- * 发布与取消还会同步维护全文搜索索引。</p>
+ * 发布与取消还会同步维护全文搜索索引。
  */
 @Slf4j
 @Service
@@ -107,8 +107,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 一句话发起活动，落库为待策划草稿。
      *
-     * <p>活动标签为 AI 推荐算法的输入维度，必须命中预设枚举；
-     * 勾选的成员会立即收到参与通知，通知失败不影响活动创建。</p>
+     * 活动标签为 AI 推荐算法的输入维度，必须命中预设枚举；
+     * 勾选的成员会立即收到参与通知，通知失败不影响活动创建。
      */
     @Override
     public Long create(ActivitySaveDTO dto) {
@@ -138,7 +138,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 触发 AI 生成活动内容草稿，状态置为策划中后异步交给 Agent。
      *
-     * <p>先落库并清缓存再发起异步任务，前端轮询详情即可看到策划中状态。</p>
+     * 先落库并清缓存再发起异步任务，前端轮询详情即可看到策划中状态。
      *
      * @throws BusinessException 无权限、状态不允许生成或未勾选生成项时抛出
      */
@@ -213,7 +213,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 确认发布：把草稿内容正式落库为物料清单、任务分工、报名问卷与定时提醒。
      *
-     * <p>整体在一个事务内完成，任一步失败全部回滚；成功后状态置为执行中并写入搜索索引。</p>
+     * 整体在一个事务内完成，任一步失败全部回滚；成功后状态置为执行中并写入搜索索引。
      *
      * @throws BusinessException 非待确认状态或草稿未就绪时抛出
      */
@@ -306,8 +306,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 取消活动：先截止全部问卷、取消未触发的提醒，再按需删除或保留活动记录。
      *
-     * <p>删除模式会级联清理报名、问卷、任务、物料、提醒与站内消息；
-     * 保留模式仅把活动置为已取消。两种模式都会移除搜索索引。</p>
+     * 删除模式会级联清理报名、问卷、任务、物料、提醒与站内消息；
+     * 保留模式仅把活动置为已取消。两种模式都会移除搜索索引。
      *
      * @throws BusinessException AI 生成中或活动已取消（且未选择删除）时抛出状态冲突
      */
@@ -376,7 +376,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 把提醒草稿批量落库为待触发提醒。
      *
-     * <p>逐条生成幂等键，保证重复发布时不会产生重复提醒。</p>
+     * 逐条生成幂等键，保证重复发布时不会产生重复提醒。
      */
     @Override
     public void createReminders(Long activityId, List<ReminderDraftDTO> reminders) {
@@ -462,7 +462,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 获取活动详情（含物料、任务与成员姓名），带 Redis 缓存。
      *
-     * <p>权限校验放在缓存读取之前，防止越权用户直接命中缓存绕过鉴权。</p>
+     * 权限校验放在缓存读取之前，防止越权用户直接命中缓存绕过鉴权。
      */
     @Override
     public ActivityVO detail(Long id) {
@@ -529,8 +529,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 分页查询当前用户作为参与成员的活动（「我的参与」）。
      *
-     * <p>成员关系存为 JSON 数组，无法用 SQL 精确匹配，因此先按创建时间倒序取出，
-     * 再在内存中判定归属并手工分页。</p>
+     * 成员关系存为 JSON 数组，无法用 SQL 精确匹配，因此先按创建时间倒序取出，
+     * 再在内存中判定归属并手工分页。
      */
     @Override
     public PageVO<ActivityVO> listParticipated(PageQuery query) {
@@ -579,7 +579,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 生成活动复盘总结。
      *
-     * <p>同步调用 Agent：权限校验依赖请求线程的登录上下文，异步线程继承不到。</p>
+     * 同步调用 Agent：权限校验依赖请求线程的登录上下文，异步线程继承不到。
      *
      * @return 复盘文本
      */
@@ -630,8 +630,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 确认任务分工并按负责人发送任务通知。
      *
-     * <p>幂等由活动上的已通知标记保证：一旦通知成功，任何人再次调用都会被拒绝，
-     * 避免同一批成员收到重复通知。</p>
+     * 幂等由活动上的已通知标记保证：一旦通知成功，任何人再次调用都会被拒绝，
+     * 避免同一批成员收到重复通知。
      *
      * @return 已通知的负责人数量
      * @throws BusinessException 未发布、已通知过或没有可通知的任务时抛出
@@ -717,7 +717,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 查询活动全部参与成员：创建人 + 勾选成员，按 ID 去重。
      *
-     * <p>使用 LinkedHashSet 去重并保持顺序，站内通知按此顺序依次发送。</p>
+     * 使用 LinkedHashSet 去重并保持顺序，站内通知按此顺序依次发送。
      */
     @Override
     public List<Long> listMemberIds(Long activityId) {
@@ -750,7 +750,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 解析 member_ids JSON 数组，异常时返回空列表。
      *
-     * <p>数据异常不应阻断详情展示，因此这里兜底降级而非抛异常。</p>
+     * 数据异常不应阻断详情展示，因此这里兜底降级而非抛异常。
      */
     private List<Long> parseMemberIds(String memberIdsJson) {
         if (memberIdsJson == null || memberIdsJson.isBlank()) {

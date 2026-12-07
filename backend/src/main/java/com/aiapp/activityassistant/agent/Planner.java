@@ -29,8 +29,8 @@ import java.util.Map;
 /**
  * AI 能力（规划器）：调用大模型按发起人勾选的生成项，产出策划、物料、问卷、任务分工与提醒规则
  *
- * <p>提示词注入活动基本信息与实际成员名单，要求模型只输出 JSON；模型调用失败或返回内容
- * 无法解析时统一回退到规则兜底方案，保证草稿生成链路不会因模型不可用而中断。</p>
+ * 提示词注入活动基本信息与实际成员名单，要求模型只输出 JSON；模型调用失败或返回内容
+ * 无法解析时统一回退到规则兜底方案，保证草稿生成链路不会因模型不可用而中断。
  */
 @Slf4j
 @Component
@@ -65,8 +65,8 @@ public class Planner {
     /**
      * 按发起人勾选的生成项规划活动。
      *
-     * <p>只组装勾选项对应的提示词片段，未勾选的内容不请求模型也不解析；
-     * 模型调用失败与 JSON 解析失败分别记录日志后走同一套兜底方案。</p>
+     * 只组装勾选项对应的提示词片段，未勾选的内容不请求模型也不解析；
+     * 模型调用失败与 JSON 解析失败分别记录日志后走同一套兜底方案。
      *
      * @param activity 活动信息
      * @param options 生成项开关
@@ -217,10 +217,8 @@ public class Planner {
     /**
      * 解析任务数组：把 AI 返回的成员序号/姓名映射为活动成员的真实 ID，并把 deadlineOffsetHours 换算为绝对截止时间。
      *
-     * <p>
      * AI 无法准确回写雪花 ID，因此提示词只给序号；这里按「序号 → 姓名 → 名单内均衡兜底」的顺序解析，
      * 保证任务一定落在发起人勾选的成员身上，不会出现名单外或数字 ID。
-     * </p>
      */
     private List<TaskAssignDTO> parseTasks(JsonNode tasksNode, Map<Long, String> memberMap) {
         List<TaskAssignDTO> tasks = new ArrayList<>();
@@ -363,8 +361,8 @@ public class Planner {
     /**
      * 复盘总结：综合活动策划、参与者反馈问卷、发起人事件记录，生成结构化 JSON 复盘。
      *
-     * <p>返回 JSON 结构为：summary、highlights、issues、suggestions 四个字段；
-     * 事件记录按关键节点、亮点、问题、普通事件分组喂给模型，便于其归纳归类。</p>
+     * 返回 JSON 结构为：summary、highlights、issues、suggestions 四个字段；
+     * 事件记录按关键节点、亮点、问题、普通事件分组喂给模型，便于其归纳归类。
      *
      * @param activity 活动信息
      * @param feedbackResponses 反馈问卷答卷

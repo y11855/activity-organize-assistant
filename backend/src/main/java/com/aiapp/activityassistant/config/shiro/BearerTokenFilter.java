@@ -23,7 +23,7 @@ import java.nio.charset.StandardCharsets;
  * Shiro 框架（Bearer Token 过滤器）：从 {@code Authorization} 头取出 token 交给 Shiro 认证，
  * 认证成功后填充 {@link UserContext}，请求结束时清理，避免 ThreadLocal 泄漏。
  *
- * <p>不使用 Shiro Session：每个请求凭 token 重新认证，保持完全无状态。</p>
+ * 不使用 Shiro Session：每个请求凭 token 重新认证，保持完全无状态。
  */
 public class BearerTokenFilter extends AuthenticatingFilter {
 
@@ -57,7 +57,7 @@ public class BearerTokenFilter extends AuthenticatingFilter {
     /**
      * 认证成功：把用户身份、角色、权限写入 {@link UserContext}，供后续拦截器与业务使用。
      *
-     * <p>此处只写 ThreadLocal，不创建 Shiro Session；清理由 {@link #doFilterInternal} 的 finally 负责。</p>
+     * 此处只写 ThreadLocal，不创建 Shiro Session；清理由 {@link #doFilterInternal} 的 finally 负责。
      */
     @Override
     protected boolean onLoginSuccess(AuthenticationToken token, Subject subject,
@@ -75,7 +75,7 @@ public class BearerTokenFilter extends AuthenticatingFilter {
     /**
      * 认证失败：以统一响应结构写出 401，不再继续过滤器链。
      *
-     * <p>这里手工序列化而非抛异常，是因为过滤器阶段还没有进入 Spring MVC 的异常处理链路。</p>
+     * 这里手工序列化而非抛异常，是因为过滤器阶段还没有进入 Spring MVC 的异常处理链路。
      */
     @Override
     protected boolean onLoginFailure(AuthenticationToken token, AuthenticationException e,

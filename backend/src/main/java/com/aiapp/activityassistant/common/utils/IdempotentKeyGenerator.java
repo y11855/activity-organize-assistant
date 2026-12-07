@@ -8,8 +8,8 @@ import java.security.NoSuchAlgorithmException;
 /**
  * 幂等控制（工具类）：基于业务参数生成 SHA-256 幂等键。
  *
- * <p>同一组参数必然得到同一键，便于用 Redis 原子抢占做防重；参数顺序参与计算，
- * 调用方需保证拼接顺序稳定，否则同样的业务请求会生成不同键而失效。</p>
+ * 同一组参数必然得到同一键，便于用 Redis 原子抢占做防重；参数顺序参与计算，
+ * 调用方需保证拼接顺序稳定，否则同样的业务请求会生成不同键而失效。
  */
 @Component
 public class IdempotentKeyGenerator {

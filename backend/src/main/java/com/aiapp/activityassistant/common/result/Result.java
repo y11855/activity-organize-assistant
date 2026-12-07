@@ -7,8 +7,8 @@ import java.io.Serializable;
 /**
  * 统一响应封装：所有接口返回的通用结构（code / message / data / timestamp）。
  *
- * <p>业务成功与否只看 code，HTTP 状态码由 GlobalExceptionHandler 按 {@link ResultCode} 同步设置；
- * 实例只通过下面的静态工厂创建，避免各处手写 code 造成口径不一致。</p>
+ * 业务成功与否只看 code，HTTP 状态码由 GlobalExceptionHandler 按 {@link ResultCode} 同步设置；
+ * 实例只通过下面的静态工厂创建，避免各处手写 code 造成口径不一致。
  */
 @Data
 public class Result<T> implements Serializable {

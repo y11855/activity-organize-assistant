@@ -8,8 +8,8 @@ import com.aiapp.activityassistant.vo.ActivitySearchVO;
 /**
  * 业务接口：活动全文搜索（Elasticsearch 索引维护与检索）。
  *
- * <p>只有已发布的活动才可被搜索到：发布时写入索引，取消或删除时移除索引。
- * 索引写入属于旁路能力，失败时不应阻塞活动主流程。</p>
+ * 只有已发布的活动才可被搜索到：发布时写入索引，取消或删除时移除索引。
+ * 索引写入属于旁路能力，失败时不应阻塞活动主流程。
  */
 public interface ActivitySearchService {
 
@@ -33,7 +33,7 @@ public interface ActivitySearchService {
     /**
      * 全量重建索引（启动时调用，保证索引与数据库一致）。
      *
-     * <p>重建过程先清空旧索引再批量写入，避免残留已删除活动的脏文档。</p>
+     * 重建过程先清空旧索引再批量写入，避免残留已删除活动的脏文档。
      *
      * @return 重建的文档数
      */

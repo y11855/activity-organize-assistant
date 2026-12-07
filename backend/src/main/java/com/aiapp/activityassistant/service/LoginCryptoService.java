@@ -23,9 +23,9 @@ import java.util.Base64;
 /**
  * 业务实现：登录密码传输加密（RSA 2048，公钥加密、私钥解密）。
  *
- * <p>前端在发送登录请求前用公钥加密密码，后端用私钥解密后再做 BCrypt 校验，
+ * 前端在发送登录请求前用公钥加密密码，后端用私钥解密后再做 BCrypt 校验，
  * 避免密码明文出现在网络请求中。密钥对在应用启动时生成、只存在于服务端内存，
- * 前端每次登录前通过 {@code GET /auth/public-key} 重新获取，不使用过期公钥。</p>
+ * 前端每次登录前通过 {@code GET /auth/public-key} 重新获取，不使用过期公钥。
  */
 @Slf4j
 @Service
@@ -49,7 +49,7 @@ public class LoginCryptoService {
      * 优先加载配置的共享密钥：多实例集群共用一个文件，避免「公钥来自 A、请求落到 B」导致解密失败。
      * 未配置时退回原有行为（本实例随机生成），单机部署不受影响。
      *
-     * <p>私钥支持带 PEM 头尾或纯 Base64 两种写法，加载前统一去掉头尾与空白字符。</p>
+     * 私钥支持带 PEM 头尾或纯 Base64 两种写法，加载前统一去掉头尾与空白字符。
      */
     private KeyPair loadSharedKeyOrGenerate() {
         String base64 = System.getenv(KEY_BASE64_ENV);

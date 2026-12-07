@@ -16,8 +16,8 @@ import java.time.Duration;
 /**
  * 业务实现：邮箱验证码服务（6 位数字，Redis 存 5 分钟，60 秒重发限制，校验后立即删除（一次性））。
  *
- * <p>通过 SMTP 发送真实邮件，发件账号由 spring.mail.username/password 配置。
- * 登录/绑定与忘记密码使用不同的 key 前缀，两类验证码互不影响。</p>
+ * 通过 SMTP 发送真实邮件，发件账号由 spring.mail.username/password 配置。
+ * 登录/绑定与忘记密码使用不同的 key 前缀，两类验证码互不影响。
  */
 @Slf4j
 @Service

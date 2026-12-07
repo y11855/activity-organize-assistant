@@ -1,7 +1,9 @@
-<!-- 活动群聊组件：拉取历史消息 + WebSocket 实时收发 -->
+<!-- 活动群聊组件：拉取历史消息 + WebSocket 实时收发，支持文本、图片与语音消息 -->
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { listChatMessages, sendChatMessage } from '@/api/chat'
+import { ElMessage } from 'element-plus'
+import { Microphone, Picture } from '@element-plus/icons-vue'
+import { listChatMessages, sendChatMessage, uploadChatMedia } from '@/api/chat'
 import { useUserStore } from '@/stores'
 import type { ChatMessageVO } from '@/types'
 
@@ -12,16 +14,36 @@ const userStore = useUserStore()
 // 消息列表，历史消息与 WebSocket 实时消息合并展示
 const messages = ref<ChatMessageVO[]>([])
 const input = ref('')
+// 文本消息发送中标记，防止重复提交
 const sending = ref(false)
+// 图片/语音上传并发送中的标记，上传期间禁用媒体按钮
+const uploading = ref(false)
 // 连接状态，用于顶部提示「实时连接中」或「连接中」
 const connected = ref(false)
 // 消息列表容器引用，用于发送后自动滚动到底部
 const listRef = ref<HTMLDivElement>()
+// 隐藏的图片选择框，由「图片」按钮触发
+const imageInput = ref<HTMLInputElement>()
 
 // WebSocket 实例与重连定时器；closed 标记组件已卸载，避免卸载后继续重连
 let socket: WebSocket | null = null
 let retryTimer: number | undefined
 let closed = false
+
+// —— 语音录制状态 ——
+// 是否正在录音、已录秒数（用于界面倒计时与 60 秒自动停止）
+const recording = ref(false)
+const recordingSeconds = ref(0)
+// MediaRecorder 实例、分片缓存、计时器、开始时间与麦克风流（停止时需释放轨道）
+let recorder: MediaRecorder | null = null
+let recordChunks: BlobPart[] = []
+let recordTimer: number | undefined
+let recordStartedAt = 0
+let recordStream: MediaStream | null = null
+
+// 图片上限 2MB（与服务端限制一致），语音单次最长 60 秒
+const MAX_IMAGE_SIZE = 2 * 1024 * 1024
+const MAX_RECORD_SECONDS = 60
 
 function scrollToBottom() {
   nextTick(() => {
@@ -40,7 +62,7 @@ function append(message: ChatMessageVO) {
   scrollToBottom()
 }
 
-/** 拉取当前活动的历史消息并定位到底部 */
+/** 拉取当前活动的历史消息并定位到底部（后端存 Redis，仅保留最近消息） */
 async function loadHistory() {
   try {
     messages.value = await listChatMessages(props.activityId)
@@ -77,7 +99,7 @@ function connect() {
   }
 }
 
-/** 发送消息：内容去空白后提交，成功后清空输入并追加到列表 */
+/** 发送文本消息：内容去空白后提交，成功后清空输入并追加到列表 */
 async function onSend() {
   const content = input.value.trim()
   if (!content || sending.value) {
@@ -85,7 +107,7 @@ async function onSend() {
   }
   sending.value = true
   try {
-    const message = await sendChatMessage(props.activityId, content)
+    const message = await sendChatMessage(props.activityId, { type: 'text', content })
     input.value = ''
     append(message)
   } catch {
@@ -114,17 +136,196 @@ function formatTime(time: string) {
   return time ? time.replace('T', ' ').slice(5, 16) : ''
 }
 
+/** 打开系统图片选择框 */
+function pickImage() {
+  imageInput.value?.click()
+}
+
+/** 选择图片后先压缩再上传发送；超过 2MB 直接提示，避免无效上传 */
+async function onImageSelected(event: Event) {
+  const target = event.target as HTMLInputElement
+  const file = target.files?.[0]
+  // 清空选择值，保证连续选择同一张图片也能触发 change
+  target.value = ''
+  if (!file) {
+    return
+  }
+  if (!file.type.startsWith('image/')) {
+    ElMessage.warning('请选择图片文件')
+    return
+  }
+  const compressed = await compressImage(file)
+  if (compressed.blob.size > MAX_IMAGE_SIZE) {
+    ElMessage.warning('图片超过 2MB，请选择更小的图片')
+    return
+  }
+  await sendMedia('image', compressed.blob, compressed.fileName)
+}
+
+/**
+ * 图片压缩：等比缩放到最长边 1280px 后输出 JPEG（质量 0.85）。
+ * GIF 原样返回（压成 JPEG 会丢动画）；压缩失败时退回原图，由服务端大小校验兜底。
+ */
+async function compressImage(file: File): Promise<{ blob: Blob; fileName: string }> {
+  if (file.type === 'image/gif') {
+    return { blob: file, fileName: file.name }
+  }
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    const context = canvas.getContext('2d')
+    if (!context) {
+      bitmap.close()
+      return { blob: file, fileName: file.name }
+    }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85)
+    )
+    return blob ? { blob, fileName: '聊天图片.jpg' } : { blob: file, fileName: file.name }
+  } catch {
+    return { blob: file, fileName: file.name }
+  }
+}
+
+/**
+ * 上传媒体并发送消息：先上传拿访问地址，再以 image/voice 类型发送；
+ * 服务端只落盘不建库记录，聊天记录写入 Redis。
+ */
+async function sendMedia(
+  type: 'image' | 'voice',
+  blob: Blob,
+  fileName: string,
+  duration?: number
+) {
+  uploading.value = true
+  try {
+    const upload = await uploadChatMedia(props.activityId, type, blob, fileName)
+    const message = await sendChatMessage(props.activityId, {
+      type,
+      mediaUrl: upload.url,
+      duration
+    })
+    append(message)
+  } catch {
+    // 错误提示由请求拦截器统一处理
+  } finally {
+    uploading.value = false
+  }
+}
+
+/** 录音按钮：未录音时开始，录音中则结束并发送 */
+async function toggleRecord() {
+  if (recording.value) {
+    stopRecord()
+    return
+  }
+  await startRecord()
+}
+
+/** 开始录音：申请麦克风权限，最长 60 秒后自动结束 */
+async function startRecord() {
+  if (uploading.value) {
+    return
+  }
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    ElMessage.warning('当前浏览器不支持录音')
+    return
+  }
+  try {
+    recordStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+  } catch {
+    ElMessage.error('无法访问麦克风，请检查浏览器权限')
+    return
+  }
+  const mimeType = pickRecorderMimeType()
+  recorder = new MediaRecorder(recordStream, mimeType ? { mimeType } : undefined)
+  recordChunks = []
+  recorder.ondataavailable = (event) => {
+    if (event.data.size > 0) {
+      recordChunks.push(event.data)
+    }
+  }
+  recorder.onstop = async () => {
+    const currentMime = recorder?.mimeType || 'audio/webm'
+    const duration = Math.max(1, Math.round((Date.now() - recordStartedAt) / 1000))
+    const blob = new Blob(recordChunks, { type: currentMime })
+    cleanupRecorder()
+    // 录音为空（权限被中途收回等）时不上传空文件
+    if (blob.size > 0) {
+      await sendMedia('voice', blob, voiceFileName(currentMime), duration)
+    }
+  }
+  recordStartedAt = Date.now()
+  recording.value = true
+  recordingSeconds.value = 0
+  recorder.start()
+  // 每 500ms 刷新一次秒数，达到上限自动结束，避免录出超长文件
+  recordTimer = window.setInterval(() => {
+    recordingSeconds.value = Math.round((Date.now() - recordStartedAt) / 1000)
+    if (recordingSeconds.value >= MAX_RECORD_SECONDS) {
+      stopRecord()
+    }
+  }, 500)
+}
+
+/** 结束录音：触发 onstop 回调完成上传与发送 */
+function stopRecord() {
+  if (recorder && recorder.state !== 'inactive') {
+    recorder.stop()
+  }
+}
+
+/** 释放录音资源：停止计时、关闭麦克风轨道并重置状态 */
+function cleanupRecorder() {
+  window.clearInterval(recordTimer)
+  recordTimer = undefined
+  recording.value = false
+  recordingSeconds.value = 0
+  recordStream?.getTracks().forEach((track) => track.stop())
+  recordStream = null
+  recorder = null
+  recordChunks = []
+}
+
+/** 选出浏览器支持的录音格式，优先 opus 编码的 webm */
+function pickRecorderMimeType() {
+  const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || ''
+}
+
+/** 按录音格式生成上传文件名，扩展名需在服务端语音白名单内 */
+function voiceFileName(mimeType: string) {
+  if (mimeType.includes('ogg')) {
+    return '聊天语音.ogg'
+  }
+  if (mimeType.includes('mp4')) {
+    return '聊天语音.m4a'
+  }
+  return '聊天语音.webm'
+}
+
 // 挂载后加载历史消息并建立实时连接
 onMounted(() => {
   loadHistory()
   connect()
 })
 
-// 卸载时标记关闭并释放连接，防止内存泄漏
+// 卸载时标记关闭并释放连接与录音资源，防止内存泄漏与离开后仍上传
 onUnmounted(() => {
   closed = true
   window.clearTimeout(retryTimer)
   socket?.close()
+  if (recorder && recorder.state !== 'inactive') {
+    // 丢弃未完成的录音，不再触发上传
+    recorder.onstop = null
+    recorder.stop()
+  }
+  cleanupRecorder()
 })
 </script>
 
@@ -135,10 +336,10 @@ onUnmounted(() => {
       <el-tag :type="connected ? 'success' : 'info'" size="small">
         {{ connected ? '实时连接中' : '连接中…' }}
       </el-tag>
-      <span class="chat__hint">仅活动参与成员可见</span>
+      <span class="chat__hint">仅活动参与成员可见 · 聊天记录仅保留最近消息</span>
     </div>
 
-    <!-- 消息列表：本人消息靠右显示 -->
+    <!-- 消息列表：本人消息靠右显示，按类型渲染图片、语音或文本气泡 -->
     <div ref="listRef" class="chat__list">
       <div
         v-for="message in messages"
@@ -150,25 +351,83 @@ onUnmounted(() => {
           <span>{{ message.senderName }}</span>
           <span>{{ formatTime(message.createTime) }}</span>
         </div>
-        <div class="chat__bubble">{{ message.content }}</div>
+        <!-- 图片消息：点击可放大预览 -->
+        <div
+          v-if="message.type === 'image' && message.mediaUrl"
+          class="chat__bubble chat__bubble--media"
+        >
+          <el-image
+            class="chat__image"
+            :src="message.mediaUrl"
+            :preview-src-list="[message.mediaUrl]"
+            fit="cover"
+            preview-teleported
+          />
+          <div v-if="message.content" class="chat__caption">{{ message.content }}</div>
+        </div>
+        <!-- 语音消息：使用原生播放器，便于拖动进度与暂停 -->
+        <div
+          v-else-if="message.type === 'voice' && message.mediaUrl"
+          class="chat__bubble chat__bubble--media"
+        >
+          <audio class="chat__audio" :src="message.mediaUrl" controls preload="metadata" />
+        </div>
+        <!-- 文本消息 -->
+        <div v-else class="chat__bubble">{{ message.content }}</div>
       </div>
       <el-empty v-if="!messages.length" description="还没有讨论，说点什么吧" :image-size="60" />
     </div>
 
-    <!-- 输入区：Enter 发送，Shift + Enter 换行 -->
+    <!-- 输入区：图片、语音按钮 + 文本输入；Enter 发送，Shift + Enter 换行 -->
     <div class="chat__editor">
-      <el-input
-        v-model="input"
-        type="textarea"
-        :rows="2"
-        maxlength="500"
-        show-word-limit
-        placeholder="输入消息，Enter 发送，Shift + Enter 换行"
-        @keydown="onKeydown"
-      />
-      <el-button type="primary" :loading="sending" :disabled="!input.trim()" @click="onSend">
-        发送
-      </el-button>
+      <div class="chat__tools">
+        <el-tooltip content="发送图片（自动压缩，≤2MB）" placement="top">
+          <el-button
+            circle
+            :icon="Picture"
+            :disabled="uploading || recording"
+            @click="pickImage"
+          />
+        </el-tooltip>
+        <el-tooltip
+          :content="recording ? '点击结束并发送' : '录制语音（最长 60 秒）'"
+          placement="top"
+        >
+          <el-button
+            circle
+            :icon="Microphone"
+            :type="recording ? 'danger' : 'default'"
+            :disabled="uploading"
+            @click="toggleRecord"
+          />
+        </el-tooltip>
+        <span v-if="recording" class="chat__recording">
+          录音中 {{ recordingSeconds }}s / {{ MAX_RECORD_SECONDS }}s
+        </span>
+        <span v-else-if="uploading" class="chat__recording">上传中…</span>
+        <!-- 隐藏的图片选择框，由上方图片按钮触发 -->
+        <input
+          ref="imageInput"
+          type="file"
+          accept="image/*"
+          class="chat__file-input"
+          @change="onImageSelected"
+        />
+      </div>
+      <div class="chat__input-row">
+        <el-input
+          v-model="input"
+          type="textarea"
+          :rows="2"
+          maxlength="500"
+          show-word-limit
+          placeholder="输入消息，Enter 发送，Shift + Enter 换行"
+          @keydown="onKeydown"
+        />
+        <el-button type="primary" :loading="sending" :disabled="!input.trim()" @click="onSend">
+          发送
+        </el-button>
+      </div>
     </div>
   </div>
 </template>
@@ -235,10 +494,61 @@ onUnmounted(() => {
     white-space: pre-wrap;
     word-break: break-word;
     border: 1px solid var(--el-border-color-lighter);
+
+    /* 媒体气泡：图片与语音不需要文字内边距 */
+    &--media {
+      padding: 6px;
+    }
   }
 
-  /* 输入区：文本域与发送按钮底部对齐 */
+  /* 图片消息：限制最大尺寸，避免长图撑破气泡 */
+  &__image {
+    display: block;
+    max-width: 220px;
+    max-height: 220px;
+    border-radius: 6px;
+    cursor: zoom-in;
+  }
+
+  /* 图片说明文字 */
+  &__caption {
+    margin-top: 4px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  /* 语音消息：原生播放器宽度固定，保证气泡不随文本变化 */
+  &__audio {
+    display: block;
+    width: 240px;
+    max-width: 100%;
+    height: 36px;
+  }
+
+  /* 输入区：工具栏与文本输入分两行 */
   &__editor {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  &__tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  &__recording {
+    font-size: 12px;
+    color: var(--el-color-danger);
+  }
+
+  /* 隐藏的图片选择框 */
+  &__file-input {
+    display: none;
+  }
+
+  &__input-row {
     display: flex;
     gap: 8px;
     align-items: flex-end;

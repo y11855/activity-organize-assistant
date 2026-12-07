@@ -11,8 +11,8 @@ import java.util.List;
 /**
  * 业务接口：定时提醒领域的能力定义。
  *
- * <p>提醒状态为待触发（0）、已触发（1）、已取消（2）。触发由调度器周期扫描完成，
- * 每条提醒带幂等键，重复创建或重复扫描都不会产生多条提醒。</p>
+ * 提醒状态为待触发（0）、已触发（1）、已取消（2）。触发由调度器周期扫描完成，
+ * 每条提醒带幂等键，重复创建或重复扫描都不会产生多条提醒。
  */
 public interface ReminderService extends IService<Reminder> {
 
@@ -44,7 +44,7 @@ public interface ReminderService extends IService<Reminder> {
     /**
      * 扫描并触发到期提醒（由调度器调用）。
      *
-     * <p>触发时写入站内消息并标记已触发，避免同一提醒重复推送。</p>
+     * 触发时写入站内消息并标记已触发，避免同一提醒重复推送。
      */
     void triggerDueReminders();
 }

@@ -7,8 +7,8 @@ import lombok.NoArgsConstructor;
 /**
  * AI 工具调用：工具执行结果封装（成功标记 / 数据 / 错误信息）。
  *
- * <p>调度器依据 {@code success} 判定是否需要重试，失败结果由工具实现给出可读的错误信息；
- * 通常通过 {@link #ok(Object)} 与 {@link #fail(String)} 构造，不直接使用全参构造。</p>
+ * 调度器依据 {@code success} 判定是否需要重试，失败结果由工具实现给出可读的错误信息；
+ * 通常通过 {@link #ok(Object)} 与 {@link #fail(String)} 构造，不直接使用全参构造。
  */
 @Data
 @NoArgsConstructor

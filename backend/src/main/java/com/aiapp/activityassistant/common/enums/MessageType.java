@@ -4,8 +4,8 @@ package com.aiapp.activityassistant.common.enums;
  * 站内消息类型：用于区分活动参与、讨论、任务等不同来源的通知。
  * 数据库 message.msg_type 保存 code，前端展示 label。
  *
- * <p>新增类型只需在此追加常量；历史数据出现未知编码时由 {@link #labelOf(String)} 兜底，
- * 不会因类型缺失导致消息列表渲染失败。</p>
+ * 新增类型只需在此追加常量；历史数据出现未知编码时由 {@link #labelOf(String)} 兜底，
+ * 不会因类型缺失导致消息列表渲染失败。
  */
 public enum MessageType {
 

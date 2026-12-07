@@ -45,9 +45,9 @@ import java.util.stream.Collectors;
 /**
  * 业务实现：RBAC 领域的具体逻辑（角色/权限查询缓存、后台用户与角色管理）。
  *
- * <p>权限模型为「用户 → 角色 → 权限编码」，admin 角色始终视为拥有全量权限，
+ * 权限模型为「用户 → 角色 → 权限编码」，admin 角色始终视为拥有全量权限，
  * 防止误删 role_permission 后把管理员锁死。用户维度缓存 30 分钟，授权变更时按用户主动失效。
- * 后台写操作统一限制「不能操作自己」并保证系统至少保留一名启用中的管理员。</p>
+ * 后台写操作统一限制「不能操作自己」并保证系统至少保留一名启用中的管理员。
  */
 @Service
 @RequiredArgsConstructor
@@ -77,7 +77,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 查询用户角色编码，优先读缓存。
      *
-     * <p>缓存以逗号拼接字符串存储，规避 List 反序列化的类型信息兼容问题。</p>
+     * 缓存以逗号拼接字符串存储，规避 List 反序列化的类型信息兼容问题。
      */
     @Override
     public List<String> listRoleCodes(Long userId) {
@@ -143,7 +143,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 查询全部角色，附带权限编码与使用该角色的用户数。
      *
-     * <p>一次性取出角色、权限关联与用户关联，在内存中按角色聚合，避免逐个角色查库。</p>
+     * 一次性取出角色、权限关联与用户关联，在内存中按角色聚合，避免逐个角色查库。
      */
     @Override
     public List<RoleVO> listRoles() {
@@ -197,7 +197,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 新建自定义角色，新建角色默认非内置。
      *
-     * <p>编码先查重，并发场景由唯一索引兜底并转换为同样的重复提示。</p>
+     * 编码先查重，并发场景由唯一索引兜底并转换为同样的重复提示。
      *
      * @throws BusinessException 角色编码已存在时抛出
      */
@@ -242,7 +242,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 删除角色，内置角色与仍被用户使用的角色不允许删除。
      *
-     * <p>删除前先清理角色与权限的关联，避免残留孤儿授权记录。</p>
+     * 删除前先清理角色与权限的关联，避免残留孤儿授权记录。
      *
      * @throws BusinessException 角色不存在、为内置角色或已分配给用户时抛出
      */
@@ -269,7 +269,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 全量替换角色权限：先校验权限编码有效性，再删除旧关联重建。
      *
-     * <p>授权变化会影响所有持有该角色的用户，因此逐个失效其角色与权限缓存。</p>
+     * 授权变化会影响所有持有该角色的用户，因此逐个失效其角色与权限缓存。
      *
      * @throws BusinessException 角色不存在、为 admin 角色或存在无效权限编码时抛出
      */
@@ -402,8 +402,8 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 全量替换用户角色，并防止把最后一名启用中的管理员降级。
      *
-     * <p>不允许修改自己的角色，避免管理员因误操作立即失去后台入口；
-     * 变更后失效该用户的角色与权限缓存，使新权限即时生效。</p>
+     * 不允许修改自己的角色，避免管理员因误操作立即失去后台入口；
+     * 变更后失效该用户的角色与权限缓存，使新权限即时生效。
      *
      * @throws BusinessException 用户不存在、操作自己、角色无效或会移除最后一名管理员时抛出
      */
@@ -528,7 +528,7 @@ public class RbacServiceImpl implements RbacService {
     /**
      * 读取缓存的编码列表（逗号拼接字符串）；未命中返回 null。
      *
-     * <p>读到历史遗留的错误格式缓存时直接清除并当未命中处理，不抛异常中断鉴权。</p>
+     * 读到历史遗留的错误格式缓存时直接清除并当未命中处理，不抛异常中断鉴权。
      */
     private List<String> getCachedCodes(String key) {
         Object cached;

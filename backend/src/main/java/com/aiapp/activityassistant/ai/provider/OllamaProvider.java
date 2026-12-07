@@ -8,8 +8,8 @@ import org.springframework.web.reactive.function.client.WebClient;
 /**
  * AI 能力（Ollama Provider）：本地 Ollama 适配。
  *
- * <p>面向本地部署的模型服务，无需 API Key，仅依赖 Base 地址与模型名；
- * 当前调用尚未实现，选择该厂商时会在调用处直接抛出异常。</p>
+ * 面向本地部署的模型服务，无需 API Key，仅依赖 Base 地址与模型名；
+ * 当前调用尚未实现，选择该厂商时会在调用处直接抛出异常。
  */
 @Component
 public class OllamaProvider implements AiProvider {
