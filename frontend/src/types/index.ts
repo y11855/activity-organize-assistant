@@ -774,7 +774,9 @@ export interface GlobalSearchGroupVO {
   type: string
   /** 模块中文名 */
   label: string
-  /** 该模块下的命中条目 */
+  /** 该模块命中总数 */
+  total: number
+  /** 该模块当前页的命中条目 */
   items: GlobalSearchItemVO[]
 }
 
@@ -782,8 +784,16 @@ export interface GlobalSearchGroupVO {
 export interface GlobalSearchVO {
   /** 本次检索的关键词 */
   keyword: string
-  /** 各分组命中条数之和 */
+  /** 当前检索的模块：all / activity / questionnaire / task / reminder */
+  type: string
+  /** 当前结果集总条数：全部模式为各模块之和，单模块模式为该模块命中数 */
   total: number
+  /** 当前页码 */
+  page: number
+  /** 每页条数；全部模式下为每个模块的预览条数 */
+  size: number
+  /** 各模块命中总数，供标签页展示 */
+  counts: Record<string, number>
   /** 按业务模块分组的结果 */
   groups: GlobalSearchGroupVO[]
 }

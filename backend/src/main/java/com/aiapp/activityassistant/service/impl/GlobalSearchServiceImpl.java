@@ -1,233 +1,194 @@
 package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.dto.PageQuery;
+import com.aiapp.activityassistant.config.FullTextIndexInitializer;
 import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.Questionnaire;
 import com.aiapp.activityassistant.entity.Reminder;
 import com.aiapp.activityassistant.entity.TaskAssignment;
-import com.aiapp.activityassistant.mapper.ActivityMapper;
-import com.aiapp.activityassistant.mapper.QuestionnaireMapper;
-import com.aiapp.activityassistant.mapper.ReminderMapper;
-import com.aiapp.activityassistant.mapper.TaskAssignmentMapper;
+import com.aiapp.activityassistant.mapper.GlobalSearchMapper;
 import com.aiapp.activityassistant.service.GlobalSearchService;
 import com.aiapp.activityassistant.vo.GlobalSearchVO;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.Function;
 
 /**
- * 业务实现：跨模块全局搜索。
+ * 业务实现：跨模块全局全文搜索。
  *
  * <p>搜索范围包含活动、报名问卷、任务分工与定时提醒，所有查询都带数据级权限条件：
  * 活动仅限自己创建、自己参与或拥有全局管理权限的记录；任务/提醒仅限分配给自己的记录，
  * 以及自己创建活动下的记录；问卷仅限已发布或自己活动下的记录。</p>
  *
- * <p>排序策略：标题完全匹配 &gt; 标题前缀匹配 &gt; 标题包含 &gt; 仅正文命中，
- * 同分时保留数据库的更新时间倒序，保证最相关的结果排在前面。</p>
+ * <p>检索优先走 MySQL FULLTEXT（ngram 分词，支持中文）的 MATCH 查询；索引未就绪、
+ * 关键词少于 2 个字符或数据库不支持时自动退化为 LIKE。排序由 SQL 完成：
+ * 全文模式按相关度得分，LIKE 模式按「标题完全匹配 &gt; 前缀匹配 &gt; 包含匹配」，
+ * 同分时按更新时间倒序。</p>
  */
-@Slf4j
 @Service
 @RequiredArgsConstructor
 public class GlobalSearchServiceImpl implements GlobalSearchService {
 
-    /** 每个模块默认返回条数 */
-    private static final int DEFAULT_LIMIT = 5;
-    /** 每个模块最多返回条数，防止一次拉取过多数据 */
-    private static final int MAX_LIMIT = 10;
-    /** 先多取一些候选再按相关度排序，避免只按更新时间截断导致漏掉最佳匹配 */
-    private static final int FETCH_MULTIPLIER = 4;
-    /** 摘要关键词前后保留的字符数 */
-    private static final int SNIPPET_RADIUS = 36;
+    /** 单模块分页的最大条数，防止一次拉取过多数据 */
+    private static final int MAX_PAGE_SIZE = 10;
+    /** 全部模式下每个模块展示的预览条数 */
+    private static final int PREVIEW_SIZE = 5;
+    /** 合法模块编码，顺序与结果分组一致 */
+    private static final List<String> MODULES = List.of("activity", "questionnaire", "task", "reminder");
 
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
-    private final ActivityMapper activityMapper;
-    private final QuestionnaireMapper questionnaireMapper;
-    private final TaskAssignmentMapper taskAssignmentMapper;
-    private final ReminderMapper reminderMapper;
+    private final GlobalSearchMapper globalSearchMapper;
+    private final FullTextIndexInitializer fullTextIndexInitializer;
 
     /**
      * 按关键词聚合搜索当前用户可见的业务数据。
      */
     @Override
-    public GlobalSearchVO search(String keyword, Integer limit) {
+    public GlobalSearchVO search(String keyword, String type, PageQuery pageQuery) {
+        PageQuery query = pageQuery == null ? new PageQuery() : pageQuery;
         String kw = keyword == null ? "" : keyword.trim();
+        String requestedType = normalizeType(type);
+
         GlobalSearchVO result = new GlobalSearchVO();
         result.setKeyword(kw);
+        result.setType(requestedType);
+        result.setPage(query.getPage().intValue());
+        // 全部模式每组只取预览条数，单模块模式按前端分页参数取数
+        int size = "all".equals(requestedType)
+                ? PREVIEW_SIZE
+                : Math.min(query.getSize().intValue(), MAX_PAGE_SIZE);
+        result.setSize(size);
         // 空关键词直接返回，避免退化成全表扫描
         if (kw.isEmpty()) {
             return result;
         }
 
-        int size = limit == null || limit < 1 ? DEFAULT_LIMIT : Math.min(limit, MAX_LIMIT);
         Long userId = UserContext.getCurrentUserId();
-        // 自己创建的活动 ID：任务、提醒、问卷等模块的"可管理范围"都由此派生
-        List<Long> myActivityIds = listMyActivityIds(userId);
+        boolean manage = UserContext.hasPermission("activity:manage");
+        long selectedTotal = 0;
 
-        List<GlobalSearchVO.Group> groups = new ArrayList<>();
-        // 按模块权限过滤：没有该模块查看权限的用户不会看到对应分组
         if (UserContext.hasPermission("activity:view")) {
-            addGroup(groups, "activity", "活动", searchActivities(kw, userId, size));
-        }
-        if (UserContext.hasPermission("questionnaire:view")) {
-            addGroup(groups, "questionnaire", "报名问卷", searchQuestionnaires(kw, myActivityIds, size));
-        }
-        if (UserContext.hasPermission("task:view")) {
-            addGroup(groups, "task", "任务分工", searchTasks(kw, userId, myActivityIds, size));
-        }
-        if (UserContext.hasPermission("reminder:view")) {
-            addGroup(groups, "reminder", "定时提醒", searchReminders(kw, userId, myActivityIds, size));
+            boolean fullText = useFullText("activity", kw);
+            long count = globalSearchMapper.countActivities(kw, userId, manage, fullText);
+            result.getCounts().put("activity", toInt(count));
+            if (wanted(requestedType, "activity")) {
+                List<Activity> rows = globalSearchMapper.searchActivities(
+                        kw, userId, manage, fullText, offset(requestedType, result.getPage(), size), size);
+                addGroup(result.getGroups(), "activity", "活动", count,
+                        rows.stream().map(row -> toActivityItem(row, kw)).toList());
+                selectedTotal = count;
+            }
         }
 
-        result.setGroups(groups);
-        result.setTotal(groups.stream().mapToInt(group -> group.getItems().size()).sum());
+        if (UserContext.hasPermission("questionnaire:view")) {
+            boolean fullText = useFullText("questionnaire", kw);
+            long count = globalSearchMapper.countQuestionnaires(kw, userId, fullText);
+            result.getCounts().put("questionnaire", toInt(count));
+            if (wanted(requestedType, "questionnaire")) {
+                List<Questionnaire> rows = globalSearchMapper.searchQuestionnaires(
+                        kw, userId, fullText, offset(requestedType, result.getPage(), size), size);
+                addGroup(result.getGroups(), "questionnaire", "报名问卷", count,
+                        rows.stream().map(row -> toQuestionnaireItem(row, kw)).toList());
+                selectedTotal = count;
+            }
+        }
+
+        if (UserContext.hasPermission("task:view")) {
+            boolean fullText = useFullText("task_assignment", kw);
+            long count = globalSearchMapper.countTasks(kw, userId, fullText);
+            result.getCounts().put("task", toInt(count));
+            if (wanted(requestedType, "task")) {
+                List<TaskAssignment> rows = globalSearchMapper.searchTasks(
+                        kw, userId, fullText, offset(requestedType, result.getPage(), size), size);
+                addGroup(result.getGroups(), "task", "任务分工", count,
+                        rows.stream().map(row -> toTaskItem(row, kw)).toList());
+                selectedTotal = count;
+            }
+        }
+
+        if (UserContext.hasPermission("reminder:view")) {
+            boolean fullText = useFullText("reminder", kw);
+            long count = globalSearchMapper.countReminders(kw, userId, fullText);
+            result.getCounts().put("reminder", toInt(count));
+            if (wanted(requestedType, "reminder")) {
+                List<Reminder> rows = globalSearchMapper.searchReminders(
+                        kw, userId, fullText, offset(requestedType, result.getPage(), size), size);
+                addGroup(result.getGroups(), "reminder", "定时提醒", count,
+                        rows.stream().map(row -> toReminderItem(row, kw)).toList());
+                selectedTotal = count;
+            }
+        }
+
+        // 全部模式的总数是各模块之和；单模块模式只统计当前模块
+        result.setTotal("all".equals(requestedType)
+                ? toInt(result.getCounts().values().stream().mapToLong(Integer::longValue).sum())
+                : toInt(selectedTotal));
         return result;
     }
 
     /**
-     * 查询当前用户可见的活动：创建人、参与成员，或拥有活动管理权限时查看全部。
+     * 判断当前模块是否启用全文索引：索引已创建且关键词至少 2 个字符。
+     *
+     * <p>ngram 默认 token 长度为 2，单字查询没有可匹配的 token，必须回退 LIKE。</p>
      */
-    private List<GlobalSearchVO.Item> searchActivities(String keyword, Long userId, int limit) {
-        LambdaQueryWrapper<Activity> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.like(Activity::getTitle, keyword)
-                .or().like(Activity::getDescription, keyword)
-                .or().like(Activity::getIntroduction, keyword)
-                .or().like(Activity::getLocation, keyword));
-        // 有全局管理权限（如管理员/负责人）可搜索所有活动，否则只看自己创建或参与的活动
-        if (!UserContext.hasPermission("activity:manage")) {
-            wrapper.and(scope -> scope.eq(Activity::getCreatorId, userId)
-                    .or().apply("FIND_IN_SET({0}, REPLACE(REPLACE(IFNULL(member_ids, ''), '[', ''), ']', '')) > 0",
-                            String.valueOf(userId)));
+    private boolean useFullText(String table, String keyword) {
+        return fullTextIndexInitializer.isReady(table)
+                && keyword.codePointCount(0, keyword.length()) >= 2;
+    }
+
+    /**
+     * 模块筛选是否命中当前模块：all 表示全部模块。
+     */
+    private boolean wanted(String requestedType, String module) {
+        return "all".equals(requestedType) || requestedType.equals(module);
+    }
+
+    /**
+     * 分页偏移量：全部模式固定从第 1 条开始取预览。
+     */
+    private long offset(String requestedType, int page, int size) {
+        return "all".equals(requestedType) ? 0L : (long) (page - 1) * size;
+    }
+
+    /**
+     * 归一化模块编码，非法值按 all 处理。
+     */
+    private String normalizeType(String type) {
+        if (type == null || type.isBlank()) {
+            return "all";
         }
-        wrapper.orderByDesc(Activity::getUpdateTime).last("LIMIT " + fetchSize(limit));
-
-        List<Activity> rows = activityMapper.selectList(wrapper);
-        return rank(rows, keyword, limit, Activity::getTitle).stream()
-                .map(activity -> toActivityItem(activity, keyword))
-                .toList();
+        String normalized = type.trim().toLowerCase(Locale.ROOT);
+        return MODULES.contains(normalized) ? normalized : "all";
     }
 
     /**
-     * 查询可见的报名/反馈问卷：已发布问卷对登录用户开放，自己活动下的问卷不受发布状态限制。
+     * 总数转 int：极端情况下做上限保护，避免溢出。
      */
-    private List<GlobalSearchVO.Item> searchQuestionnaires(String keyword, List<Long> myActivityIds, int limit) {
-        LambdaQueryWrapper<Questionnaire> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.like(Questionnaire::getTitle, keyword)
-                .or().like(Questionnaire::getDescription, keyword));
-        wrapper.and(scope -> {
-            scope.eq(Questionnaire::getStatus, 1);
-            if (!myActivityIds.isEmpty()) {
-                scope.or().in(Questionnaire::getActivityId, myActivityIds);
-            }
-        });
-        wrapper.orderByDesc(Questionnaire::getUpdateTime).last("LIMIT " + fetchSize(limit));
-
-        List<Questionnaire> rows = questionnaireMapper.selectList(wrapper);
-        return rank(rows, keyword, limit, Questionnaire::getTitle).stream()
-                .map(questionnaire -> toQuestionnaireItem(questionnaire, keyword))
-                .toList();
+    private int toInt(long value) {
+        return value > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) value;
     }
 
     /**
-     * 查询任务：分配给自己的任务，或自己创建活动下的全部任务。
+     * 添加分组：没有命中时跳过分组，避免前端渲染空卡片。
      */
-    private List<GlobalSearchVO.Item> searchTasks(String keyword, Long userId, List<Long> myActivityIds, int limit) {
-        LambdaQueryWrapper<TaskAssignment> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.like(TaskAssignment::getTitle, keyword)
-                .or().like(TaskAssignment::getDescription, keyword)
-                .or().like(TaskAssignment::getAssigneeName, keyword));
-        wrapper.and(scope -> {
-            scope.eq(TaskAssignment::getAssigneeId, userId);
-            if (!myActivityIds.isEmpty()) {
-                scope.or().in(TaskAssignment::getActivityId, myActivityIds);
-            }
-        });
-        wrapper.orderByDesc(TaskAssignment::getUpdateTime).last("LIMIT " + fetchSize(limit));
-
-        List<TaskAssignment> rows = taskAssignmentMapper.selectList(wrapper);
-        return rank(rows, keyword, limit, TaskAssignment::getTitle).stream()
-                .map(task -> toTaskItem(task, keyword))
-                .toList();
-    }
-
-    /**
-     * 查询提醒：发给自己的提醒，或自己创建活动下的全部提醒。
-     */
-    private List<GlobalSearchVO.Item> searchReminders(String keyword, Long userId, List<Long> myActivityIds, int limit) {
-        LambdaQueryWrapper<Reminder> wrapper = new LambdaQueryWrapper<>();
-        wrapper.and(w -> w.like(Reminder::getTitle, keyword)
-                .or().like(Reminder::getContent, keyword));
-        wrapper.and(scope -> {
-            scope.eq(Reminder::getTargetUserId, userId);
-            if (!myActivityIds.isEmpty()) {
-                scope.or().in(Reminder::getActivityId, myActivityIds);
-            }
-        });
-        wrapper.orderByDesc(Reminder::getUpdateTime).last("LIMIT " + fetchSize(limit));
-
-        List<Reminder> rows = reminderMapper.selectList(wrapper);
-        return rank(rows, keyword, limit, Reminder::getTitle).stream()
-                .map(reminder -> toReminderItem(reminder, keyword))
-                .toList();
-    }
-
-    /**
-     * 查询当前用户创建的活动 ID，用于派生其他模块的数据权限范围。
-     */
-    private List<Long> listMyActivityIds(Long userId) {
-        return activityMapper.selectList(new LambdaQueryWrapper<Activity>()
-                        .select(Activity::getId)
-                        .eq(Activity::getCreatorId, userId)).stream()
-                .map(Activity::getId)
-                .toList();
-    }
-
-    /**
-     * 按标题相关度排序并截断；同分时保留原查询的更新时间倒序。
-     */
-    private <T> List<T> rank(List<T> rows, String keyword, int limit, Function<T, String> titleGetter) {
-        return rows.stream()
-                .sorted(Comparator.comparingInt(
-                        (T row) -> relevance(titleGetter.apply(row), keyword)).reversed())
-                .limit(limit)
-                .toList();
-    }
-
-    /**
-     * 标题相关度打分：完全匹配 &gt; 前缀匹配 &gt; 包含匹配 &gt; 仅正文命中。
-     */
-    private int relevance(String title, String keyword) {
-        if (title == null || title.isBlank()) {
-            return 0;
+    private void addGroup(List<GlobalSearchVO.Group> groups, String type, String label, long total,
+                          List<GlobalSearchVO.Item> items) {
+        if (total <= 0 && items.isEmpty()) {
+            return;
         }
-        String normalizedTitle = title.toLowerCase(Locale.ROOT);
-        String normalizedKeyword = keyword.toLowerCase(Locale.ROOT);
-        if (normalizedTitle.equals(normalizedKeyword)) {
-            return 100;
-        }
-        if (normalizedTitle.startsWith(normalizedKeyword)) {
-            return 80;
-        }
-        if (normalizedTitle.contains(normalizedKeyword)) {
-            return 60;
-        }
-        return 20;
-    }
-
-    /**
-     * 取候选条数：多取一些再排序截断。
-     */
-    private int fetchSize(int limit) {
-        return limit * FETCH_MULTIPLIER;
+        GlobalSearchVO.Group group = new GlobalSearchVO.Group();
+        group.setType(type);
+        group.setLabel(label);
+        group.setTotal(toInt(total));
+        group.setItems(items);
+        groups.add(group);
     }
 
     /**
@@ -245,17 +206,16 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
             if (hit < 0) {
                 continue;
             }
-            int start = Math.max(0, hit - SNIPPET_RADIUS);
-            int end = Math.min(plain.length(), hit + keyword.length() + SNIPPET_RADIUS);
+            int radius = 36;
+            int start = Math.max(0, hit - radius);
+            int end = Math.min(plain.length(), hit + keyword.length() + radius);
             return (start > 0 ? "…" : "") + plain.substring(start, end) + (end < plain.length() ? "…" : "");
         }
         // 第二轮：没有字段直接包含关键词（例如只命中标签等），退化为首段摘要
         for (String candidate : candidates) {
             String plain = plainText(candidate);
             if (!plain.isEmpty()) {
-                return plain.length() <= SNIPPET_RADIUS * 2
-                        ? plain
-                        : plain.substring(0, SNIPPET_RADIUS * 2) + "…";
+                return plain.length() <= 72 ? plain : plain.substring(0, 72) + "…";
             }
         }
         return "";
@@ -266,18 +226,6 @@ public class GlobalSearchServiceImpl implements GlobalSearchService {
      */
     private String plainText(String text) {
         return text == null ? "" : text.replaceAll("\\s+", " ").trim();
-    }
-
-    private void addGroup(List<GlobalSearchVO.Group> groups, String type, String label,
-                          List<GlobalSearchVO.Item> items) {
-        if (items.isEmpty()) {
-            return;
-        }
-        GlobalSearchVO.Group group = new GlobalSearchVO.Group();
-        group.setType(type);
-        group.setLabel(label);
-        group.setItems(items);
-        groups.add(group);
     }
 
     private GlobalSearchVO.Item toActivityItem(Activity activity, String keyword) {
