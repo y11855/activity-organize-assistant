@@ -49,6 +49,17 @@ public class ToolDispatcher {
     @Value("${activity-assistant.tool.retry-interval:1000}")
     private long retryInterval;
 
+    /**
+     * 注入依赖并建立工具名到实现的索引。
+     *
+     * <p>工具实现由容器按接口类型注入，构造期一次性完成注册表构建，运行期不再变更；
+     * {@code tools.forEach} 语义上要求工具名唯一，同名实现会以最后注册者为准。</p>
+     *
+     * @param toolCallLogMapper 工具调用日志数据访问对象
+     * @param idempotentKeyGenerator 幂等键生成器
+     * @param redisService Redis 操作封装
+     * @param tools 全部工具实现
+     */
     public ToolDispatcher(ToolCallLogMapper toolCallLogMapper,
                             IdempotentKeyGenerator idempotentKeyGenerator,
                             RedisService redisService,

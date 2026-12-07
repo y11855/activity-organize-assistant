@@ -28,6 +28,9 @@ import java.util.Map;
 
 /**
  * AI 能力（规划器）：调用大模型按发起人勾选的生成项，产出策划、物料、问卷、任务分工与提醒规则
+ *
+ * <p>提示词注入活动基本信息与实际成员名单，要求模型只输出 JSON；模型调用失败或返回内容
+ * 无法解析时统一回退到规则兜底方案，保证草稿生成链路不会因模型不可用而中断。</p>
  */
 @Slf4j
 @Component
@@ -44,7 +47,10 @@ public class Planner {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
-     * 按全部生成项规划（兼容旧调用）
+     * 按全部生成项规划（兼容旧调用）。
+     *
+     * @param activity 活动信息
+     * @return 规划结果草稿
      */
     public PlannerResult plan(Activity activity) {
         ActivityGenerateDTO all = new ActivityGenerateDTO();
@@ -57,7 +63,14 @@ public class Planner {
     }
 
     /**
-     * 按发起人勾选的生成项规划活动
+     * 按发起人勾选的生成项规划活动。
+     *
+     * <p>只组装勾选项对应的提示词片段，未勾选的内容不请求模型也不解析；
+     * 模型调用失败与 JSON 解析失败分别记录日志后走同一套兜底方案。</p>
+     *
+     * @param activity 活动信息
+     * @param options 生成项开关
+     * @return 规划结果草稿
      */
     public PlannerResult plan(Activity activity, ActivityGenerateDTO options) {
         // 解析活动选择的成员，供 AI 在成员间分配任务
@@ -348,9 +361,15 @@ public class Planner {
     }
 
     /**
-     * 复盘总结：综合活动策划、参与者反馈问卷、发起人事件记录，生成结构化 JSON 复盘
-     * 返回
-     * JSON：{"summary":"...","highlights":[...],"issues":[...],"suggestions":[...]}
+     * 复盘总结：综合活动策划、参与者反馈问卷、发起人事件记录，生成结构化 JSON 复盘。
+     *
+     * <p>返回 JSON 结构为：summary、highlights、issues、suggestions 四个字段；
+     * 事件记录按关键节点、亮点、问题、普通事件分组喂给模型，便于其归纳归类。</p>
+     *
+     * @param activity 活动信息
+     * @param feedbackResponses 反馈问卷答卷
+     * @param eventLogs 活动事件记录
+     * @return 规范化后的 JSON 文本，模型失败时返回提示文案
      */
     public String review(Activity activity, List<QuestionnaireResponse> feedbackResponses,
             List<ActivityEventLog> eventLogs) {
@@ -401,6 +420,7 @@ public class Planner {
         }
     }
 
+    /** 按事件类型筛选并追加到提示词，无匹配记录时写入「（无）」占位 */
     private void appendEvents(StringBuilder sb, List<ActivityEventLog> logs, int type) {
         List<ActivityEventLog> filtered = logs.stream()
                 .filter(l -> l.getEventType() != null && l.getEventType() == type)
@@ -432,6 +452,7 @@ public class Planner {
         return s;
     }
 
+    /** 模型不可用时的规则兜底：仅给出基础策划、介绍、最简报名题目与提醒规则 */
     private PlannerResult fallbackPlan(Activity activity, ActivityGenerateDTO options) {
         PlannerResult result = new PlannerResult();
         result.setPlanContent("【兜底策划】活动《" + activity.getTitle() + "》的基础策划方案。");
@@ -454,6 +475,7 @@ public class Planner {
         return result;
     }
 
+    /** 截取首尾大括号之间的内容，剔除模型附加的说明文字 */
     private String extractJson(String text) {
         int start = text.indexOf('{');
         int end = text.lastIndexOf('}');

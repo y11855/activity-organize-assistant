@@ -16,10 +16,14 @@ import org.springframework.data.redis.serializer.StringRedisSerializer;
 /**
  * Redis 配置：key 用字符串、value 用 JSON 序列化
  * （StringRedisTemplate 由 Spring Boot 自动装配，无需重复声明）
+ *
+ * <p>value 采用带类型信息的 JSON：写入可读、反序列化能还原原始类型，
+ * 代价是缓存对象需保持无参构造与字段可见性，且不要跨版本改类名。</p>
  */
 @Configuration
 public class RedisConfig {
 
+    /** 通用 RedisTemplate：统一 key、hashKey 为字符串，value、hashValue 为 JSON */
     @Bean
     public RedisTemplate<String, Object> redisTemplate(RedisConnectionFactory factory) {
         RedisTemplate<String, Object> template = new RedisTemplate<>();

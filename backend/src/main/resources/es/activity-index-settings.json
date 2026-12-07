@@ -1,0 +1,20 @@
+{
+  "analysis": {
+    "tokenizer": {
+      "pinyin_tokenizer": {
+        "type": "pinyin",
+        "keep_full_pinyin": true,
+        "keep_joined_full_pinyin": true,
+        "keep_first_letter": true,
+        "keep_original": false,
+        "limit_first_letter_length": 16,
+        "remove_duplicated_term": true
+      }
+    },
+    "analyzer": {
+      "pinyin_analyzer": {
+        "tokenizer": "pinyin_tokenizer"
+      }
+    }
+  }
+}

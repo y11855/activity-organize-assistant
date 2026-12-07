@@ -7,7 +7,10 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 
 /**
- * Redis 操作工具类：缓存读写、过期、原子抢占（幂等/分布式锁）
+ * Redis 操作工具类：缓存读写、过期、原子抢占（幂等/分布式锁）。
+ *
+ * <p>所有方法自动补全 {@link #KEY_PREFIX}，调用方只传业务 key 即可；
+ * value 由 {@code RedisConfig} 的 JSON 序列化器读写，缓存对象需保证可反序列化。</p>
  */
 @Component
 @RequiredArgsConstructor

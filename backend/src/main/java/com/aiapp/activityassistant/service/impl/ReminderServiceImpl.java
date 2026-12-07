@@ -28,7 +28,10 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：定时提醒领域的具体逻辑（幂等创建、到期触发、失败重试与事件发布）
+ * 业务实现：定时提醒领域的具体逻辑（幂等创建、到期触发、失败重试与事件发布）。
+ *
+ * <p>状态取值为：0 待触发、1 已发送、2 已取消、3 发送失败。调度器每轮处理「已到期待触发」
+ * 与「发送失败但未达重试上限」两类记录，达到上限后不再被捞起，避免无限重试。</p>
  */
 @Slf4j
 @Service
@@ -44,6 +47,12 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
     /** 提醒失败后的最大重试次数（每次调度最多再尝试 1 次，配合 ToolDispatcher 内部同步重试） */
     private static final int MAX_RETRY = 3;
 
+    /**
+     * 创建提醒，初始状态为待触发。
+     *
+     * <p>活动成员即可创建，未指定目标用户时默认发给自己；
+     * 幂等键由「活动 + 目标用户 + 触发时间 + 标题」生成，重复提交不会产生多条提醒。</p>
+     */
     @Override
     public Long create(ReminderCreateDTO dto) {
         // 活动成员即可创建提醒（不限制只有负责人）；默认目标为自己
@@ -66,6 +75,11 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
         return reminder.getId();
     }
 
+    /**
+     * 取消提醒：活动负责人可取消任意提醒，目标用户可取消发给自己的提醒。
+     *
+     * @throws BusinessException 提醒不存在、已取消或已非待触发状态时抛出
+     */
     @Override
     public void cancel(Long id) {
         Reminder reminder = getById(id);
@@ -91,6 +105,13 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
         log.info("[提醒] 已取消提醒, id={}", id);
     }
 
+    /**
+     * 更新提醒的标题、内容或触发时间，仅待触发状态可改。
+     *
+     * <p>任一字段变更后重新生成幂等键，否则新时间与旧键不匹配会影响去重。</p>
+     *
+     * @throws BusinessException 提醒不存在或状态不允许修改时抛出
+     */
     @Override
     public void update(Long id, ReminderUpdateDTO dto) {
         Reminder reminder = getById(id);
@@ -134,6 +155,9 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
         log.info("[提醒] 已更新提醒, id={}", id);
     }
 
+    /**
+     * 查询活动下的提醒列表，参与成员即可查看，按触发时间升序。
+     */
     @Override
     public List<ReminderVO> listByActivity(Long activityId) {
         activityService.checkAccess(activityId);
@@ -147,6 +171,12 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
         }).collect(Collectors.toList());
     }
 
+    /**
+     * 扫描并触发到期提醒，由调度器周期性调用。
+     *
+     * <p>通过工具调度器统一发送站内信（内部保证幂等与同步重试）；
+     * 发送成功置为已发送并上报事件，失败则累加重试次数并置为发送失败。</p>
+     */
     @Override
     public void triggerDueReminders() {
         // 两类提醒需要处理：
@@ -188,6 +218,9 @@ public class ReminderServiceImpl extends ServiceImpl<ReminderMapper, Reminder>
         }
     }
 
+    /**
+     * 查询发给当前用户的提醒列表，按触发时间倒序，最近的在前。
+     */
     @Override
     public List<ReminderVO> listMine() {
         Long userId = UserContext.getCurrentUserId();

@@ -35,7 +35,10 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：任务分工领域的具体逻辑（权限校验、派发、完成与缓存失效）
+ * 业务实现：任务分工领域的具体逻辑（权限校验、派发、完成与缓存失效）。
+ *
+ * <p>任务的任何写操作都要失效活动详情缓存，否则详情页会继续展示旧的任务列表；
+ * 完成动作额外上报事件，供大屏实时动态使用。</p>
  */
 @Slf4j
 @Service
@@ -60,6 +63,11 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
 
     private final MessageService messageService;
 
+    /**
+     * 派发单个任务，初始状态为待开始（0）。
+     *
+     * <p>需要任务管理权限；落库后立即清除活动详情缓存。</p>
+     */
     @Override
     public Long assign(TaskAssignDTO dto) {
         activityService.checkManage(dto.getActivityId(), "task:manage");
@@ -72,6 +80,9 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
         return task.getId();
     }
 
+    /**
+     * 批量派发任务，整体在一个事务内完成，避免部分成功导致任务数量与草稿不一致。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void batchAssign(Long activityId, List<TaskAssignDTO> tasks) {
@@ -86,6 +97,11 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
         activityService.evictDetailCache(activityId);
     }
 
+    /**
+     * 标记任务完成（状态 2）。
+     *
+     * @throws BusinessException 任务不存在、非本人任务或无管理权限时抛出
+     */
     @Override
     public void complete(Long id) {
         TaskAssignment task = getById(id);
@@ -111,6 +127,11 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
         }
     }
 
+    /**
+     * 分页查询当前用户被分配的任务，按状态与截止时间升序排列。
+     *
+     * <p>活动标题批量补齐，避免逐条查询活动表。</p>
+     */
     @Override
     public PageVO<MyTaskVO> listMine(Integer status, PageQuery query) {
         Long currentUserId = UserContext.getCurrentUserId();
@@ -137,6 +158,9 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 查询活动下的全部任务，按截止时间升序，供详情页任务分工列表使用。
+     */
     @Override
     public List<TaskAssignment> listByActivity(Long activityId) {
         return list(new LambdaQueryWrapper<TaskAssignment>()
@@ -144,6 +168,14 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
                 .orderByAsc(TaskAssignment::getDeadline));
     }
 
+    /**
+     * 扫描并提醒即将到期的任务，每条任务只提醒一次。
+     *
+     * <p>未指定负责人的任务直接打上提醒标记，避免每分钟被重复扫到；
+     * 发送失败的不打标记，留给下一轮调度兜底重试。</p>
+     *
+     * @return 本轮成功提醒的任务数
+     */
     @Override
     public int remindUpcomingDeadlines() {
         LocalDateTime deadlineLine = LocalDateTime.now().plusHours(REMIND_LEAD_HOURS);

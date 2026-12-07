@@ -25,6 +25,12 @@ public class ReminderScheduler {
     private final ReminderService reminderService;
     private final RedisService redisService;
 
+    /**
+     * 扫描到期待触发的提醒并投递通知。
+     *
+     * <p>先抢占 Redis 调度锁，抢锁失败说明其他实例或上一轮仍在执行，本轮直接跳过；
+     * 扫描异常只记录日志不外抛，避免中断后续调度轮次；无论成功与否都在 finally 中释放锁。</p>
+     */
     @Scheduled(cron = "0 * * * * ?")
     public void scanReminders() {
         boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);

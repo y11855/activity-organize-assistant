@@ -40,12 +40,18 @@ import type {
 import { debounce, formatDate } from '@/utils'
 import ActivityChat from '@/components/ActivityChat.vue'
 
+/** 当前路由：活动 id 决定页面数据来源 */
 const route = useRoute()
 const router = useRouter()
+/** 用户状态仓库：判断当前用户是否为创建者及权限 */
 const userStore = useUserStore()
+/** 当前活动 id */
 const id = String(route.params.id)
+/** 活动详情数据 */
 const detail = ref<ActivityVO | null>(null)
+/** 页面加载状态 */
 const loading = ref(false)
+/** 各操作的进行中标记：复盘生成、分工确认、发布、草稿保存、AI 生成 */
 const reviewing = ref(false)
 const confirming = ref(false)
 const publishing = ref(false)
@@ -98,7 +104,9 @@ const checkedOptions = computed<string[]>({
   }
 })
 
+/** 任务状态码与展示文案的映射 */
 const taskStatusMap: Record<number, string> = { 0: '待开始', 1: '进行中', 2: '已完成', 3: '已逾期' }
+/** 任务状态对应的标签颜色 */
 const taskStatusType: Record<number, 'info' | 'primary' | 'success' | 'danger'> = {
   0: 'info',
   1: 'primary',
@@ -106,8 +114,10 @@ const taskStatusType: Record<number, 'info' | 'primary' | 'success' | 'danger'> 
   3: 'danger'
 }
 
+/** 轮询定时器句柄 */
 let pollTimer: ReturnType<typeof setInterval> | undefined
 
+/** 停止轮询并清空定时器句柄 */
 function stopPolling() {
   if (pollTimer) {
     clearInterval(pollTimer)
@@ -115,6 +125,7 @@ function stopPolling() {
   }
 }
 
+/** 加载活动详情：AI 生成中则开启轮询，待确认状态则拉取草稿 */
 async function load() {
   loading.value = true
   try {
@@ -153,6 +164,7 @@ function startPolling() {
   }, 3000)
 }
 
+/** 加载待确认草稿，并合并已选生成项、归一化任务负责人 */
 async function loadDraft() {
   draftLoading.value = true
   try {
@@ -189,6 +201,7 @@ function normalizeDraftAssignees() {
   })
 }
 
+/** 加载成员账号列表，已加载过则直接复用 */
 async function loadUsers() {
   if (userOptions.value.length) return
   try {
@@ -198,6 +211,7 @@ async function loadUsers() {
   }
 }
 
+/** 打开 AI 生成内容配置弹窗，并准备成员候选项 */
 function openOptions() {
   optionVisible.value = true
   loadUsers()
@@ -289,7 +303,7 @@ function onAssigneeChange(task: TaskAssignDTO, value: string | number) {
   task.assigneeName = user ? user.nickname || user.username : ''
 }
 
-/** 问卷选项编辑：逗号分隔字符串 ↔ 数组 */
+/** 问卷选项编辑：数组与分隔字符串互转，回填用顿号、解析兼容顿号与逗号 */
 function optionsText(q: QuestionDraft): string {
   return (q.options ?? []).join('、')
 }
@@ -301,6 +315,7 @@ function onOptionsTextChange(q: QuestionDraft, text: string) {
     .filter(Boolean)
 }
 
+/** 草稿中追加一条空任务、空物料或空题目 */
 function addTask() {
   draft.value?.tasks?.push({ title: '', description: '', assigneeName: '', deadline: '' })
 }
@@ -343,6 +358,7 @@ async function onDraftCoverChange(file: { raw?: File }) {
   }
 }
 
+/** 删除问卷封面：清空字段并立即保存草稿 */
 const removeDraftCover = debounce(async () => {
   if (!draft.value) return
   draft.value.coverImage = ''
@@ -350,10 +366,12 @@ const removeDraftCover = debounce(async () => {
   ElMessage.success('问卷封面已删除')
 }, 300)
 
+/** 草稿中追加一条空提醒规则 */
 function addReminder() {
   draft.value?.reminders?.push({ title: '', content: '', triggerTime: '' })
 }
 
+/** 触发生成复盘总结，成功后重新加载详情展示结构化结果 */
 const onReview = debounce(async () => {
   if (reviewing.value) return
   reviewing.value = true
@@ -390,6 +408,7 @@ const onConfirmTasks = debounce(async () => {
   }
 }, 500)
 
+/** 页面挂载：加载全部数据；从消息中心带 chat=1 跳转时自动展开讨论抽屉 */
 onMounted(() => {
   loadAll()
   // 从消息中心点击「讨论消息」跳转过来时带 chat=1，自动展开讨论抽屉
@@ -407,21 +426,26 @@ watch(
     }
   }
 )
+/** 离开页面时停止 AI 生成轮询，避免定时器泄漏 */
 onUnmounted(stopPolling)
 
 /* ===================== 报名人员看板 ===================== */
+/** 跳转报名人员看板页 */
 function goRegistration() {
   router.push({ name: 'activity-registration', params: { id } })
 }
 
 /* ===================== 活动资料 ===================== */
+/** 跳转活动资料中心页 */
 function goFiles() {
   router.push({ name: 'activity-files', params: { id } })
 }
 
 /* ===================== 活动文件（详情页内嵌，参与成员可上传/下载） ===================== */
+/** 活动文件列表与加载状态 */
 const activityFiles = ref<ActivityFileVO[]>([])
 const fileLoading = ref(false)
+/** 上传对话框状态与表单（含上传进度） */
 const uploadVisible = ref(false)
 const uploading = ref(false)
 const uploadForm = ref<{ name: string; description: string; file?: File; percent: number }>({
@@ -430,8 +454,10 @@ const uploadForm = ref<{ name: string; description: string; file?: File; percent
   file: undefined,
   percent: 0
 })
+/** 各文件下载进度，键为文件 id */
 const downloadPercents = ref<Record<string, number>>({})
 
+/** 加载当前活动的文件列表 */
 async function loadFiles() {
   fileLoading.value = true
   try {
@@ -443,11 +469,13 @@ async function loadFiles() {
   }
 }
 
+/** 打开上传对话框并重置表单 */
 function openUpload() {
   uploadForm.value = { name: '', description: '', file: undefined, percent: 0 }
   uploadVisible.value = true
 }
 
+/** 选择文件后记录原始文件，名称未填写时默认取原文件名 */
 function onUploadFileChange(uploadItem: { raw?: File }) {
   const file = uploadItem.raw
   if (!file) {
@@ -469,6 +497,7 @@ function ensureExtension(name: string, original: string) {
   return name + original.slice(dot)
 }
 
+/** 提交上传：校验必填项，按文件大小选择直传或分片上传，成功后刷新文件列表 */
 const submitUpload = debounce(async () => {
   const form = uploadForm.value
   if (!form.file) {
@@ -514,6 +543,7 @@ const submitUpload = debounce(async () => {
   }
 }, 500)
 
+/** 下载文件：使用可续传下载器并实时更新该文件的进度，结束后清理进度记录 */
 async function downloadFile(file: ActivityFileVO) {
   downloadPercents.value[file.id] = 0
   try {
@@ -531,6 +561,7 @@ async function downloadFile(file: ActivityFileVO) {
   }
 }
 
+/** 删除文件：二次确认后调用接口并刷新列表 */
 async function removeFile(file: ActivityFileVO) {
   try {
     await ElMessageBox.confirm(`确认删除「${file.name}」？`, '提示', { type: 'warning' })
@@ -546,6 +577,7 @@ async function removeFile(file: ActivityFileVO) {
   }
 }
 
+/** 字节数格式化为 MB / KB 展示 */
 function formatSize(bytes: number) {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`
@@ -554,9 +586,11 @@ function formatSize(bytes: number) {
 }
 
 /* ===================== 活动事件记录 ===================== */
+/** 事件记录列表、加载状态、表单弹窗与表单数据 */
 const eventLogs = ref<ActivityEventLogVO[]>([])
 const eventLoading = ref(false)
 const eventFormVisible = ref(false)
+/** 事件类型选项：标签、取值与对应标签颜色 */
 const eventTypeOptions: {
   label: string
   value: number
@@ -569,6 +603,7 @@ const eventTypeOptions: {
 ]
 const eventForm = ref({ eventType: 1, content: '', occurredAt: '' })
 
+/** 加载活动事件记录 */
 async function loadEventLogs() {
   eventLoading.value = true
   try {
@@ -578,11 +613,13 @@ async function loadEventLogs() {
   }
 }
 
+/** 打开发起事件记录弹窗并重置表单 */
 function openEventForm() {
   eventForm.value = { eventType: 1, content: '', occurredAt: '' }
   eventFormVisible.value = true
 }
 
+/** 提交事件记录：校验内容后保存并刷新列表 */
 const submitEvent = debounce(async () => {
   if (!eventForm.value.content.trim()) {
     ElMessage.warning('请填写事件内容')
@@ -598,6 +635,7 @@ const submitEvent = debounce(async () => {
   }
 }, 500)
 
+/** 删除单条事件记录：二次确认后删除并刷新 */
 const removeEvent = debounce(async (eid: string) => {
   try {
     await ElMessageBox.confirm('确认删除该事件记录？', '提示', { type: 'warning' })
@@ -609,17 +647,20 @@ const removeEvent = debounce(async (eid: string) => {
   await loadEventLogs()
 }, 500)
 
+/** 按事件类型取值找出对应选项，用于渲染类型标签 */
 const eventTypeTag = (t: number) => eventTypeOptions.find((o) => o.value === t)
 
 // 活动已发布（含进行中/已完成）时展示事件记录与复盘
 const showOpsPanel = computed(() => detail.value && (detail.value.status === 2 || detail.value.status === 3))
 
 /* ===================== 定时提醒（创建者可自定义触发时间） ===================== */
+/** 提醒列表、加载状态、行内编辑中的提醒 id 与编辑时间、保存中标记 */
 const reminders = ref<ReminderVO[]>([])
 const reminderLoading = ref(false)
 const editingId = ref<string>('')
 const editingTime = ref<string>('')
 const savingReminder = ref(false)
+/** 提醒状态码与文案、标签颜色的映射 */
 const reminderStatusMap: Record<number, string> = { 0: '待触发', 1: '已发送', 2: '已取消', 3: '发送失败' }
 const reminderStatusType: Record<number, 'warning' | 'success' | 'info' | 'danger'> = {
   0: 'warning',
@@ -630,6 +671,7 @@ const reminderStatusType: Record<number, 'warning' | 'success' | 'info' | 'dange
 // 已发布（进行中/已完成）后展示提醒管理面板
 const showReminderPanel = computed(() => detail.value && (detail.value.status === 2 || detail.value.status === 3))
 
+/** 加载当前活动的定时提醒列表 */
 async function loadReminders() {
   reminderLoading.value = true
   try {
@@ -639,11 +681,13 @@ async function loadReminders() {
   }
 }
 
+/** 进入某条提醒的时间编辑态，回填当前触发时间 */
 function startEditReminder(row: ReminderVO) {
   editingId.value = row.id
   editingTime.value = row.triggerTime
 }
 
+/** 保存修改后的提醒触发时间，成功后退出编辑态并刷新列表 */
 const saveReminderTime = debounce(async (row: ReminderVO) => {
   if (!editingTime.value) {
     ElMessage.warning('请选择触发时间')
@@ -660,6 +704,7 @@ const saveReminderTime = debounce(async (row: ReminderVO) => {
   }
 }, 500)
 
+/** 取消某条提醒：二次确认后调用接口并刷新列表 */
 const onCancelReminder = debounce(async (row: ReminderVO) => {
   try {
     await ElMessageBox.confirm(`确认取消提醒「${row.title}」？`, '提示', { type: 'warning' })
@@ -672,6 +717,7 @@ const onCancelReminder = debounce(async (row: ReminderVO) => {
 }, 500)
 
 /* ===================== 新增定时提醒（创建者自定义提醒对象与时间） ===================== */
+/** 新增提醒弹窗状态、保存中标记与表单数据 */
 const reminderDialogVisible = ref(false)
 const reminderSaving = ref(false)
 const reminderForm = ref<{ title: string; content: string; targetUserId: string; triggerTime: string }>({
@@ -693,6 +739,7 @@ function openReminderDialog() {
   reminderDialogVisible.value = true
 }
 
+/** 提交新增提醒：校验标题与触发时间，补齐提醒对象昵称后创建并刷新列表 */
 const saveReminder = debounce(async () => {
   if (!reminderForm.value.title.trim()) {
     ElMessage.warning('请填写提醒标题')
@@ -722,12 +769,14 @@ const saveReminder = debounce(async () => {
 }, 500)
 
 /* ===================== 复盘结构化解析 ===================== */
+/** 复盘内容的结构化形式：总结、亮点、问题与改进建议 */
 interface ReviewStruct {
   summary: string
   highlights: string[]
   issues: string[]
   suggestions: string[]
 }
+/** 解析复盘 JSON；非 JSON 时整段作为总结，保证内容不丢失 */
 const reviewStruct = computed<ReviewStruct | null>(() => {
   const raw = detail.value?.reviewContent
   if (!raw) return null
@@ -744,7 +793,7 @@ const reviewStruct = computed<ReviewStruct | null>(() => {
   }
 })
 
-// 事件记录在活动加载后一并拉取
+/** 页面初始化：依次加载成员、详情、文件，并按活动状态决定是否加载事件记录与提醒 */
 async function loadAll() {
   // 先加载成员账号，草稿里的负责人才有下拉选项可映射（刷新页面后同样生效）
   await loadUsers()
@@ -762,8 +811,10 @@ async function loadAll() {
 
 <template>
   <div v-loading="loading">
+    <!-- 活动概览卡片：标题栏操作区与基本信息 -->
     <el-card v-if="detail">
       <template #header>
+        <!-- 标题与按活动状态、当前用户权限动态展示的操作按钮 -->
         <div class="detail__header">
           <h2>{{ detail.title }}</h2>
           <div>
@@ -798,6 +849,7 @@ async function loadAll() {
         </div>
       </template>
 
+      <!-- 状态提示条：AI 生成中、待确认、已取消，以及参与成员的权限说明 -->
       <el-alert
         v-if="detail.status === 1"
         type="info"
@@ -831,6 +883,7 @@ async function loadAll() {
         style="margin-bottom: 16px"
       />
 
+      <!-- 活动基本信息：描述、地点、时间与参与成员 -->
       <el-descriptions :column="2" border>
         <el-descriptions-item label="描述">{{ detail.description }}</el-descriptions-item>
         <el-descriptions-item label="地点">{{ detail.location }}</el-descriptions-item>
@@ -850,11 +903,13 @@ async function loadAll() {
 
     <!-- 待确认：AI 生成内容预览与编辑 -->
     <template v-if="detail?.status === 5 && draft">
+      <!-- 策划方案：AI 生成的整体流程与计划，可直接编辑 -->
       <el-card v-loading="draftLoading" style="margin-top: 16px">
         <template #header>策划方案（可编辑）</template>
         <el-input v-model="draft.planContent" type="textarea" :rows="6" placeholder="活动流程与任务完成计划" />
       </el-card>
 
+      <!-- 活动介绍：勾选生成时展示，发布后同步到报名页 -->
       <el-card v-if="options.introduction" style="margin-top: 16px">
         <template #header>活动介绍（可编辑，发布后展示在报名页吸引参与者）</template>
         <el-input
@@ -865,6 +920,7 @@ async function loadAll() {
         />
       </el-card>
 
+      <!-- 任务分工明细：可增删任务、修改负责人与截止时间 -->
       <el-card v-if="options.tasks" style="margin-top: 16px">
         <template #header>
           <div class="detail__header">
@@ -924,6 +980,7 @@ async function loadAll() {
         </el-table>
       </el-card>
 
+      <!-- 物料采购清单：可增删物料并编辑数量、单价与备注 -->
       <el-card v-if="options.materials" style="margin-top: 16px">
         <template #header>
           <div class="detail__header">
@@ -965,6 +1022,7 @@ async function loadAll() {
         </el-table>
       </el-card>
 
+      <!-- 报名问卷配置：设置封面与题目，题目类型、必填与选项均可编辑 -->
       <el-card v-if="options.questionnaire" style="margin-top: 16px">
         <template #header>
           <div class="detail__header">
@@ -1030,6 +1088,7 @@ async function loadAll() {
         </el-table>
       </el-card>
 
+      <!-- 定时提醒规则：可增删提醒并设置触发时间 -->
       <el-card v-if="options.reminders" style="margin-top: 16px">
         <template #header>
           <div class="detail__header">
@@ -1069,16 +1128,19 @@ async function loadAll() {
     </template>
 
     <!-- 已发布：只读展示 -->
+    <!-- 活动介绍：发布后只读展示给报名参与者 -->
     <el-card v-if="detail?.introduction && detail?.status !== 5" style="margin-top: 16px">
       <template #header>活动介绍（展示给报名参与者）</template>
       <div style="white-space: pre-wrap; line-height: 1.8">{{ detail.introduction }}</div>
     </el-card>
 
+    <!-- AI 策划方案：发布后只读展示 -->
     <el-card v-if="detail?.planContent && detail?.status !== 5" style="margin-top: 16px">
       <template #header>AI 策划方案</template>
       <div style="white-space: pre-wrap">{{ detail.planContent }}</div>
     </el-card>
 
+    <!-- 物料清单：发布后只读展示 -->
     <el-card v-if="detail?.materials?.length && detail?.status !== 5" style="margin-top: 16px">
       <template #header>物料清单</template>
       <el-table :data="detail.materials" border>
@@ -1090,6 +1152,7 @@ async function loadAll() {
       </el-table>
     </el-card>
 
+    <!-- 任务分工：发布后只读展示任务状态与负责人 -->
     <el-card v-if="detail?.tasks?.length && detail?.status !== 5" style="margin-top: 16px">
       <template #header>任务分工</template>
       <el-table :data="detail.tasks" border>
@@ -1405,6 +1468,7 @@ async function loadAll() {
 </template>
 
 <style scoped lang="scss">
+/* 卡片头部：左右内容两端对齐，复用于各区块标题栏 */
 .detail__header {
   display: flex;
   align-items: center;
@@ -1439,17 +1503,20 @@ async function loadAll() {
   white-space: pre-wrap;
 }
 
+/* AI 生成项说明文案 */
 .option-tip {
   margin-bottom: 12px;
   color: var(--el-text-color-regular);
 }
 
+/* 生成项勾选组：纵向排列，间距统一 */
 .option-group {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
+/* 复盘分区标题与条目列表 */
 .review-block__title {
   margin-bottom: 8px;
 }
@@ -1461,6 +1528,7 @@ async function loadAll() {
   line-height: 1.8;
 }
 
+/* 上传对话框拖拽区：图标、主文案与格式说明 */
 .upload-icon {
   font-size: 36px;
   color: var(--el-color-primary);

@@ -30,6 +30,9 @@ import java.util.Set;
  *   <li>得分结果实时 upsert 到 MySQL 表 user_recommendation，供后端生成推荐列表</li>
  * </ol>
  * 得分规则：点赞 +5；停留时长每满 60 秒 +1（单次最多 5 分），不足 3 秒视为误触不计分。
+ *
+ * <p>数据流拓扑：Kafka 源 → 消息解析（脏数据丢弃）→ 按用户分组聚合兴趣得分 → JDBC 输出。
+ * 算子之间以 userId 作为分组键，兴趣状态保存在托管状态中，依赖 checkpoint 做故障恢复。</p>
  */
 public class UserBehaviorRecommendationJob {
 
@@ -45,6 +48,16 @@ public class UserBehaviorRecommendationJob {
             + "?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai"
             + "&allowPublicKeyRetrieval=true";
 
+    /**
+     * 组装并提交作业。
+     *
+     * <p>Kafka、MySQL 连接信息均支持命令行参数覆盖，未指定时使用本地默认值，
+     * 便于开发环境直接运行；拓扑为「源 → 解析 → 聚合 → 输出」四段，
+     * 输出端按批 50 条或 1 秒刷写，避免逐条写入放大数据库压力。</p>
+     *
+     * @param args 命令行参数，可覆盖 kafka、mysql 相关配置
+     * @throws Exception 作业提交或执行失败时抛出
+     */
     public static void main(String[] args) throws Exception {
         ParameterTool params = ParameterTool.fromArgs(args);
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
@@ -102,10 +115,19 @@ public class UserBehaviorRecommendationJob {
 
         @Override
         public void open(Configuration parameters) {
+            // 解析器在每个并行实例中复用同一份 ObjectMapper，忽略未知字段以兼容上游加字段
             objectMapper = new ObjectMapper()
                     .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         }
 
+        /**
+         * 解析单条行为消息并过滤非法数据。
+         *
+         * <p>用户、标签缺失或标签不在白名单内的事件直接丢弃，避免污染后续聚合状态。</p>
+         *
+         * @param value Kafka 消息原文
+         * @param out 下游收集器
+         */
         @Override
         public void flatMap(String value, Collector<BehaviorEvent> out) {
             try {
@@ -132,9 +154,20 @@ public class UserBehaviorRecommendationJob {
 
         @Override
         public void open(Configuration parameters) {
+            // 取出该用户维度的标签得分状态，由 Flink 统一托管并在 checkpoint 中持久化
             tagScores = getRuntimeContext().getMapState(STATE_DESCRIPTOR);
         }
 
+        /**
+         * 累加当前事件的兴趣权重并输出最新累计得分。
+         *
+         * <p>权重为 0 的事件（误触、未知类型）不入状态也不下发，减少无效写库。</p>
+         *
+         * @param event 单条行为事件
+         * @param ctx 处理上下文
+         * @param out 下游收集器
+         * @throws Exception 访问状态失败时抛出
+         */
         @Override
         public void processElement(BehaviorEvent event, Context ctx, Collector<TagScore> out) throws Exception {
             double weight = weightOf(event);
@@ -148,7 +181,12 @@ public class UserBehaviorRecommendationJob {
         }
 
         /**
-         * 行为权重：点赞 5 分；停留时长按 60 秒 1 分折算，单次上限 5 分
+         * 行为权重：点赞 5 分；停留时长按 60 秒 1 分折算，单次上限 5 分。
+         *
+         * <p>停留不足 3 秒视为误触返回 0；超过 300 秒的按 300 秒封顶，防止挂机刷分。</p>
+         *
+         * @param event 行为事件
+         * @return 该行为的兴趣得分增量
          */
         private double weightOf(BehaviorEvent event) {
             if ("like".equals(event.type)) {
@@ -165,7 +203,10 @@ public class UserBehaviorRecommendationJob {
     }
 
     /**
-     * 行为事件（对应后端 UserBehaviorPublisher 发送的 JSON）
+     * 行为事件（对应后端 UserBehaviorPublisher 发送的 JSON）。
+     *
+     * <p>字段为公开成员以便 Jackson 反序列化，新增字段需同步上游生产者，
+     * 这里已关闭未知字段报错，可容忍上游先于本作业发布。</p>
      */
     public static class BehaviorEvent {
 
@@ -185,7 +226,9 @@ public class UserBehaviorRecommendationJob {
     }
 
     /**
-     * 聚合结果：用户在某标签上的累计兴趣得分
+     * 聚合结果：用户在某标签上的累计兴趣得分。
+     *
+     * <p>输出后由 JDBC 输出端以「用户 + 标签」为唯一键覆盖写入，重复下发不会累加。</p>
      */
     public static class TagScore {
 

@@ -21,15 +21,19 @@ import java.time.LocalDateTime;
 @Data
 public abstract class BaseEntity implements Serializable {
 
+    /** 主键：雪花 ID，插入时由 MyBatis-Plus 生成并回填 */
     @TableId(type = IdType.ASSIGN_ID)
     private Long id;
 
+    /** 创建时间：插入时自动填充，业务代码不应手工赋值 */
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
+    /** 更新时间：插入与更新时均自动填充 */
     @TableField(fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
 
+    /** 逻辑删除标记：0 未删除、1 已删除，查询由 MyBatis-Plus 自动过滤 */
     @TableLogic
     private Integer deleted;
 }

@@ -10,16 +10,24 @@ import ActivityTree from '@/components/ActivityTree.vue'
 import type { ActivityVO, ActivitySaveDTO, UserSimpleVO } from '@/types'
 import { ACTIVITY_TAGS, debounce, formatDate } from '@/utils'
 
+/** 路由实例：创建活动成功后跳转到活动详情页 */
 const router = useRouter()
+/** 用户状态仓库：用于读取当前登录用户，创建活动时排除自己 */
 const userStore = useUserStore()
+
+/** 列表分页状态：当前页数据、页码、每页条数与总记录数 */
 const list = ref<ActivityVO[]>([])
 const page = ref(1)
 const size = ref(10)
 const total = ref(0)
+
+/** 发起活动弹窗状态：弹窗显隐、列表加载中、提交中、成员候选项 */
 const dialogVisible = ref(false)
 const loading = ref(false)
 const creating = ref(false)
 const userOptions = ref<UserSimpleVO[]>([])
+
+/** 发起活动表单模型，字段与后端保存接口保持一致 */
 const form = ref<ActivitySaveDTO>({
   title: '',
   description: '',
@@ -32,6 +40,7 @@ const form = ref<ActivitySaveDTO>({
   memberIds: []
 })
 
+/** 活动状态码与展示文案的映射 */
 const statusMap: Record<number, string> = {
   0: '草稿',
   1: '策划中',
@@ -51,11 +60,13 @@ const cancelling = ref(false)
 const treeVisible = ref(false)
 const treeActivityId = ref('')
 
+/** 打开活动分解树弹窗，记录目标活动 id */
 function openTree(id: string) {
   treeActivityId.value = id
   treeVisible.value = true
 }
 
+/** 根据活动状态返回标签颜色：已取消危险、待确认警告、草稿与策划中灰色 */
 function statusTagType(status: number): 'success' | 'danger' | 'warning' | 'info' {
   if (status === 4) return 'danger'
   if (status === 5) return 'warning'
@@ -63,6 +74,7 @@ function statusTagType(status: number): 'success' | 'danger' | 'warning' | 'info
   return 'success'
 }
 
+/** 分页加载「我创建的活动」列表，并同步总数 */
 async function loadList() {
   loading.value = true
   try {
@@ -74,6 +86,7 @@ async function loadList() {
   }
 }
 
+/** 打开发起活动弹窗；首次打开时加载成员候选项并排除自己 */
 async function openDialog() {
   dialogVisible.value = true
   // 成员选择器数据（排除自己），仅首次加载
@@ -87,6 +100,10 @@ async function openDialog() {
   }
 }
 
+/**
+ * 提交新建活动：校验标题与标签后调用接口
+ * 成功后关闭弹窗、重置表单并跳转到活动详情页配置 AI 生成内容；防抖 500ms 防止重复提交
+ */
 const onCreate = debounce(async () => {
   if (creating.value) return
   if (!form.value.title.trim()) {
@@ -122,12 +139,14 @@ const onCreate = debounce(async () => {
   }
 }, 500)
 
+/** 打开取消活动确认弹窗，默认不勾选删除记录 */
 function openCancel(id: string) {
   cancelTarget.value = id
   deleteRecord.value = false
   cancelVisible.value = true
 }
 
+/** 确认取消活动：按是否勾选删除记录调用接口，成功后关闭弹窗并刷新列表 */
 const onConfirmCancel = debounce(async () => {
   if (cancelling.value) return
 
@@ -160,20 +179,25 @@ async function doDeleteRecord(id: string) {
   loadList()
 }
 
+/** 删除记录入口，防抖 300ms 避免重复点击触发多次确认框 */
 const onDeleteRecord = debounce(doDeleteRecord, 300)
 
+/** 首次挂载时加载活动列表 */
 onMounted(loadList)
 </script>
 
 <template>
+  <!-- 活动列表主体：标题栏、数据表格与分页 -->
   <el-card>
     <template #header>
+      <!-- 顶部标题与发起活动入口 -->
       <div class="activity-list__header">
         <span>我的活动</span>
         <el-button type="primary" @click="openDialog">发起活动</el-button>
       </div>
     </template>
 
+    <!-- 活动数据表格：状态与操作按钮按行内状态动态展示 -->
     <el-table :data="list" v-loading="loading" border>
       <el-table-column prop="title" label="活动标题" min-width="160" />
       <el-table-column label="时间" min-width="160">
@@ -214,6 +238,7 @@ onMounted(loadList)
       </el-table-column>
     </el-table>
 
+    <!-- 分页区：切换页码或每页条数后重新加载列表 -->
     <div class="list-pagination">
       <el-pagination
         v-model:current-page="page"
@@ -226,6 +251,7 @@ onMounted(loadList)
     </div>
   </el-card>
 
+  <!-- 发起活动弹窗：填写基本信息、时间地点与参与成员 -->
   <el-dialog v-model="dialogVisible" title="发起活动" width="680px" destroy-on-close>
     <el-form :model="form" label-width="90px" class="create-form">
       <el-form-item label="活动标题" required>
@@ -309,6 +335,7 @@ onMounted(loadList)
     </template>
   </el-dialog>
 
+  <!-- 取消活动确认弹窗：提示报名问卷将截止，可勾选级联删除记录 -->
   <el-dialog v-model="cancelVisible" title="取消活动" width="460px">
     <div class="cancel-tip">
       取消后，该活动关联的<strong>报名问卷将自动截止</strong>，新用户无法再提交报名。
@@ -320,24 +347,21 @@ onMounted(loadList)
     </template>
   </el-dialog>
 
+  <!-- 活动分解树弹窗：按活动 id 懒加载树组件 -->
   <el-dialog v-model="treeVisible" title="活动分解树" width="720px" destroy-on-close>
     <ActivityTree v-if="treeVisible && treeActivityId" :activity-id="treeActivityId" />
   </el-dialog>
 </template>
 
 <style scoped lang="scss">
+/* 顶部标题栏：标题与操作按钮两端对齐 */
 .activity-list__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
+/* 取消提示文案：与勾选项拉开间距并保证多行可读 */
 .cancel-tip {
   margin-bottom: 12px;
   color: var(--el-text-color-regular);

@@ -35,11 +35,18 @@ public class UserRealm extends AuthorizingRealm {
     private final UserService userService;
     private final RbacService rbacService;
 
+    /** 仅支持本项目的 Bearer 凭证，其他 token 类型交由其他 Realm 处理 */
     @Override
     public boolean supports(AuthenticationToken token) {
         return token instanceof BearerAuthenticationToken;
     }
 
+    /**
+     * 认证：用 token 反查用户并一次性加载角色与权限，结果作为后续鉴权的唯一数据来源。
+     *
+     * <p>token 失效、账号不存在、账号被禁用分别抛不同的 Shiro 异常，由过滤器统一转换为 401 响应；
+     * 已禁用账号即使持有未过期 token 也直接拒绝。</p>
+     */
     @Override
     protected AuthenticationInfo doGetAuthenticationInfo(AuthenticationToken authenticationToken)
             throws AuthenticationException {
@@ -63,6 +70,11 @@ public class UserRealm extends AuthorizingRealm {
         return new SimpleAuthenticationInfo(loginUser, token, getName());
     }
 
+    /**
+     * 授权：直接复用认证阶段放进 principal 的角色与权限，不再查库。
+     *
+     * <p>权限随 token 每次请求重新加载，角色变更在下次请求即生效。</p>
+     */
     @Override
     protected AuthorizationInfo doGetAuthorizationInfo(PrincipalCollection principals) {
         // principal 在认证阶段已带好角色与权限，这里不再重复查库

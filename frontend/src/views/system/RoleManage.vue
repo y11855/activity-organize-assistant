@@ -15,22 +15,27 @@ import type { PermissionVO, RoleVO } from '@/types'
 import { debounce } from '@/utils'
 
 const userStore = useUserStore()
+// 是否具备角色管理权限，无权限时隐藏新建、编辑、删除等写操作入口
 const canManage = computed(() => userStore.hasPermission('system:role:manage'))
 
+// 角色与权限字典，进入页面后一次性加载
 const loading = ref(false)
 const roles = ref<RoleVO[]>([])
 const permissions = ref<PermissionVO[]>([])
 
+// 角色表单弹窗：editingId 为空表示新建，编辑时角色编码不可修改
 const formVisible = ref(false)
 const saving = ref(false)
 const editingId = ref<string | null>(null)
 const form = ref({ code: '', name: '', description: '' })
 
+// 权限分配弹窗：permTarget 为当前操作的角色，checkedCodes 为勾选的权限编码
 const permVisible = ref(false)
 const permSaving = ref(false)
 const permTarget = ref<RoleVO | null>(null)
 const checkedCodes = ref<string[]>([])
 
+/** 按分组名聚合权限项，供弹窗内分组展示与勾选 */
 const groupedPermissions = computed(() => {
   const groups: { name: string; items: PermissionVO[] }[] = []
   for (const p of permissions.value) {
@@ -44,8 +49,10 @@ const groupedPermissions = computed(() => {
   return groups
 })
 
+/** 内置 admin 角色始终拥有全部权限，禁用勾选与保存 */
 const isAdminRole = computed(() => permTarget.value?.code === 'admin')
 
+/** 并行加载角色列表与权限字典，保证表格与分配弹窗数据一致 */
 async function loadAll() {
   loading.value = true
   try {
@@ -57,18 +64,21 @@ async function loadAll() {
   }
 }
 
+/** 打开新建角色弹窗并清空表单 */
 function openCreate() {
   editingId.value = null
   form.value = { code: '', name: '', description: '' }
   formVisible.value = true
 }
 
+/** 打开编辑角色弹窗并回填当前行数据 */
 function openEdit(row: RoleVO) {
   editingId.value = row.id
   form.value = { code: row.code, name: row.name, description: row.description ?? '' }
   formVisible.value = true
 }
 
+/** 保存角色：新建时校验编码格式，编辑时仅更新名称与说明 */
 async function doSubmitForm() {
   if (!editingId.value && !/^[a-z][a-z0-9_]{2,31}$/.test(form.value.code)) {
     ElMessage.warning('角色编码需为 3-32 位小写字母、数字或下划线，且以字母开头')
@@ -101,6 +111,7 @@ async function doSubmitForm() {
   }
 }
 
+/** 删除角色：二次确认后刷新列表，内置角色按钮已禁用 */
 async function doDeleteRole(row: RoleVO) {
   try {
     await ElMessageBox.confirm(`确定删除角色「${row.name}」？`, '提示', { type: 'warning' })
@@ -116,12 +127,14 @@ async function doDeleteRole(row: RoleVO) {
   }
 }
 
+/** 打开权限分配弹窗，回显角色已有权限 */
 function openPermissions(row: RoleVO) {
   permTarget.value = row
   checkedCodes.value = [...row.permissionCodes]
   permVisible.value = true
 }
 
+/** 保存角色权限，成功后刷新列表中的权限数 */
 async function doSubmitPermissions() {
   if (!permTarget.value || permSaving.value) return
   permSaving.value = true
@@ -147,12 +160,14 @@ onMounted(loadAll)
 <template>
   <el-card>
     <template #header>
+      <!-- 页头：模块标题与新建角色入口 -->
       <div class="role__header">
         <span>角色权限</span>
         <el-button v-if="canManage" type="primary" @click="openCreate">新建角色</el-button>
       </div>
     </template>
 
+    <!-- 角色列表：内置角色禁止删除，admin 角色禁止分配权限 -->
     <el-table :data="roles" v-loading="loading" border>
       <el-table-column prop="name" label="角色名称" min-width="140" />
       <el-table-column prop="code" label="角色编码" min-width="140" />
@@ -200,6 +215,7 @@ onMounted(loadAll)
       </template>
     </el-table>
 
+    <!-- 角色表单弹窗：新建与编辑共用，编辑时编码只读 -->
     <el-dialog v-model="formVisible" :title="editingId ? '编辑角色' : '新建角色'" width="480px">
       <el-form :model="form" label-width="80px">
         <el-form-item label="角色编码">
@@ -222,6 +238,7 @@ onMounted(loadAll)
       </template>
     </el-dialog>
 
+    <!-- 权限分配弹窗：按分组勾选，admin 角色只读 -->
     <el-dialog v-model="permVisible" title="分配权限" width="560px">
       <el-alert
         v-if="isAdminRole"
@@ -254,6 +271,7 @@ onMounted(loadAll)
 </template>
 
 <style scoped lang="scss">
+/* 页头布局 */
 .role {
   &__header {
     display: flex;
@@ -262,6 +280,7 @@ onMounted(loadAll)
   }
 }
 
+/* 权限分组勾选区 */
 .perm {
   &__group {
     margin-bottom: 16px;

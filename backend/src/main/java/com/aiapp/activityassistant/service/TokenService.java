@@ -10,6 +10,9 @@ import java.util.Set;
 
 /**
  * 业务实现：登录 token 的签发、解析与吊销（Redis 存储）。
+ *
+ * <p>采用「token → 用户 ID」与「用户 → token 集合」双 key 结构：前者支撑请求鉴权，
+ * 后者支撑重置密码、禁用、删除账号时一次性吊销该用户的全部会话。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -23,7 +26,9 @@ public class TokenService {
 
     private final RedisService redisService;
 
-    /** 签发 token，并记录到用户 token 集合 */
+    /**
+     * 签发 token，并记录到用户 token 集合。
+     */
     public String issue(Long userId) {
         String token = IdUtil.fastSimpleUUID();
         // value 存字符串，避免小数字 ID 反序列化成 Integer 导致类型转换问题
@@ -33,7 +38,11 @@ public class TokenService {
         return token;
     }
 
-    /** 解析 token → 用户 ID；无效或过期返回 null */
+    /**
+     * 解析 token → 用户 ID；无效或过期返回 null。
+     *
+     * <p>命中即续期，让活跃用户不会因闲置 24 小时被强制下线。</p>
+     */
     public Long resolveUserId(String token) {
         if (token == null || token.isBlank()) {
             return null;
@@ -47,7 +56,11 @@ public class TokenService {
         return Long.valueOf(String.valueOf(value));
     }
 
-    /** 吊销单个 token */
+    /**
+     * 吊销单个 token。
+     *
+     * <p>同时从用户 token 集合中移除，避免集合无限增长。</p>
+     */
     public void revoke(String token) {
         if (token == null || token.isBlank()) {
             return;
@@ -59,7 +72,9 @@ public class TokenService {
         }
     }
 
-    /** 吊销某个用户的全部 token（重置密码、禁用、删除账号时调用） */
+    /**
+     * 吊销某个用户的全部 token（重置密码、禁用、删除账号时调用）。
+     */
     public void revokeAll(Long userId) {
         if (userId == null) {
             return;

@@ -39,6 +39,14 @@ public class FileDownloadServiceImpl implements FileDownloadService {
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;
 
+    /**
+     * 输出单个文件，支持 ETag 协商缓存与单段 Range 断点续传。
+     *
+     * <p>响应状态码语义：304 表示 ETag 未变、客户端可直接用本地缓存；
+     * 416 表示请求的起始位置越界；206 表示返回部分内容；其余情况返回 200 全量内容。</p>
+     *
+     * @throws IOException 文件读取或响应流写出失败时抛出
+     */
     @Override
     public void writeFile(ActivityFile file, HttpServletRequest request, HttpServletResponse response) throws IOException {
         Path path = resolve(file.getStoragePath());
@@ -107,6 +115,11 @@ public class FileDownloadServiceImpl implements FileDownloadService {
         }
     }
 
+    /**
+     * 把多个文件流式打成 zip 输出，文件缺失时跳过而不是整体失败。
+     *
+     * @throws IOException 压缩或响应流写出失败时抛出
+     */
     @Override
     public void writeZip(String zipName, List<ActivityFile> files, HttpServletResponse response) throws IOException {
         response.setContentType("application/zip");
@@ -127,6 +140,9 @@ public class FileDownloadServiceImpl implements FileDownloadService {
         }
     }
 
+    /**
+     * 生成包内唯一文件名：重名时追加 (2)、(3) 后缀，避免同名文件互相覆盖。
+     */
     private String uniqueName(String name, Set<String> usedNames) {
         if (usedNames.add(name)) {
             return name;
@@ -142,6 +158,9 @@ public class FileDownloadServiceImpl implements FileDownloadService {
         }
     }
 
+    /**
+     * 把相对存储路径解析为上传根目录下的绝对路径，并校验未越出根目录。
+     */
     private Path resolve(String storagePath) {
         Path root = Paths.get(uploadDir).toAbsolutePath().normalize();
         Path path = root.resolve(storagePath).normalize();
@@ -152,6 +171,9 @@ public class FileDownloadServiceImpl implements FileDownloadService {
         return path;
     }
 
+    /**
+     * 探测文件 MIME 类型，探测失败时退化为二进制流，避免浏览器把未知类型当页面渲染。
+     */
     private String contentType(Path path) {
         try {
             String type = Files.probeContentType(path);
@@ -161,6 +183,9 @@ public class FileDownloadServiceImpl implements FileDownloadService {
         }
     }
 
+    /**
+     * 按 RFC 5987 编码文件名，兼容中文文件名在各浏览器下的下载显示。
+     */
     private String encode(String name) {
         return URLEncoder.encode(name, StandardCharsets.UTF_8).replace("+", "%20");
     }

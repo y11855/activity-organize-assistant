@@ -18,7 +18,7 @@ export function activityTagLabel(tag?: string) {
   return ACTIVITY_TAGS.find((item) => item.value === tag)?.label ?? ''
 }
 
-/** 时间格式化 */
+/** 时间格式化：入参可为 Date 或可被 dayjs 解析的字符串，默认输出到秒 */
 export function formatDate(date: string | Date, format = 'YYYY-MM-DD HH:mm:ss') {
   return dayjs(date).format(format)
 }
@@ -66,10 +66,11 @@ export function messageTarget(msg: Pick<MessageVO, 'msgType' | 'activityId'>): s
 }
 
 type DebouncedFn<T extends (...args: any[]) => any> = ((...args: Parameters<T>) => void) & {
+  // 取消防抖，清掉尚未触发的定时器
   cancel: () => void
 }
 
-/** 事件防抖：短时间内重复触发只执行最后一次 */
+/** 事件防抖：wait 毫秒内的重复触发只执行最后一次，返回值带 cancel() 用于组件卸载时清理 */
 export function debounce<T extends (...args: any[]) => any>(fn: T, wait = 300): DebouncedFn<T> {
   let timer: ReturnType<typeof setTimeout> | null = null
 

@@ -7,21 +7,32 @@ import axios, {
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores'
 
+// axios 实例：全站接口共用，拦截器统一处理鉴权、解包与错误提示
 const service: AxiosInstance = axios.create({
+  // 统一前缀，开发与生产均由网关转发到后端，业务代码不再出现完整域名
   baseURL: '/api',
+  // 60 秒超时：AI 生成、分片合并、导出等接口耗时较长，留足余量
   timeout: 60000,
+  // 默认按 JSON 提交；文件上传接口会单独覆盖为 multipart/form-data
   headers: { 'Content-Type': 'application/json' }
 })
 
+// 附带前端去重键的请求配置，__dedupeKey 只在前端流转，不会发送到后端
 type DedupeConfig = InternalAxiosRequestConfig & { __dedupeKey?: string }
 
 /**
  * 前端防抖：相同「方法 + 地址 + 请求体」的写请求在响应返回前只放行一次，
  * 用户连续点击同一按钮时，后续请求在前端直接被拦截，不再打到后端。
+ * pendingRequests 记录进行中的去重键，请求结束（成功/失败/取消）后移除。
  */
 const pendingRequests = new Set<string>()
+// 参与去重的方法：查询类请求天然幂等，不做拦截
 const MUTATING_METHODS = ['post', 'put', 'delete']
 
+/**
+ * 生成去重键：由「方法 + 地址 + 查询参数 + 请求体」组成。
+ * 返回 null 表示该请求不参与去重（只读请求或 FormData 上传）。
+ */
 function buildDedupeKey(config: InternalAxiosRequestConfig): string | null {
   const method = (config.method ?? 'get').toLowerCase()
   if (!MUTATING_METHODS.includes(method)) {
@@ -34,6 +45,7 @@ function buildDedupeKey(config: InternalAxiosRequestConfig): string | null {
   return `${method}|${config.url}|${JSON.stringify(config.params ?? '')}|${JSON.stringify(config.data ?? '')}`
 }
 
+// 请求结束后释放去重键，让同一操作可以再次提交
 function releaseDedupeKey(config?: InternalAxiosRequestConfig) {
   const key = (config as DedupeConfig | undefined)?.__dedupeKey
   if (key) {
@@ -41,7 +53,7 @@ function releaseDedupeKey(config?: InternalAxiosRequestConfig) {
   }
 }
 
-// 请求拦截器
+// 请求拦截器：先做写请求去重，再注入 Bearer token
 service.interceptors.request.use(
   (config) => {
     const dedupeKey = buildDedupeKey(config)
@@ -163,6 +175,10 @@ service.interceptors.response.use(
   }
 )
 
+/**
+ * 统一请求入口：泛型 T 为解包后的业务数据类型（拦截器已剥掉外层 code/message）。
+ * 业务层只需声明期望的数据类型，无需再处理 AxiosResponse。
+ */
 export function request<T = unknown>(config: AxiosRequestConfig): Promise<T> {
   return service.request<unknown, T>(config) as Promise<T>
 }

@@ -3,9 +3,23 @@ import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores'
 import { getCurrentUser } from '@/api/auth'
 
+/**
+ * 后台主框架（侧边菜单 + 内容区）：用动态 import 懒加载，
+ * 登录/注册等公开页不引入布局代码，减小首屏体积。
+ */
 const Layout = () => import('@/layouts/BasicLayout.vue')
 
+/**
+ * 路由 meta 字段约定：
+ * - title：页面标题，同时用于 document.title 与侧边菜单文案；
+ * - icon：Element Plus 图标组件名，由 main.ts 全局注册后按名称渲染；
+ * - group：菜单分组名，同组的菜单在侧边栏聚合展示，缺省表示一级菜单；
+ * - permission：访问所需权限编码，守卫据此校验，缺省表示仅需登录；
+ * - hidden：不在菜单中展示，仅供详情、填写等二级页面使用；
+ * - public：无需登录即可访问（登录、注册、404）。
+ */
 const routes: RouteRecordRaw[] = [
+  // 认证模块（登录、注册）：meta.public 为 true，未登录也可访问
   {
     path: '/login',
     name: 'login',
@@ -18,17 +32,21 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/Register.vue'),
     meta: { title: '注册', public: true }
   },
+  // 业务主框架：登录后访问，子路由按业务模块分组
   {
     path: '/',
     component: Layout,
+    // 根路径重定向到默认首页
     redirect: '/dashboard',
     children: [
+      // 数据概览
       {
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('@/views/Dashboard.vue'),
         meta: { title: '数据大屏', icon: 'DataLine', permission: 'activity:view' }
       },
+      // 活动管理：列表、我参与的、详情、报名看板、活动资料
       {
         path: 'activities',
         name: 'activity-list',
@@ -59,12 +77,14 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/activity/ActivityFiles.vue'),
         meta: { title: '活动资料', hidden: true, permission: 'activity:view' }
       },
+      // 任务模块：任务分工与我的任务
       {
         path: 'tasks',
         name: 'task-list',
         component: () => import('@/views/task/TaskList.vue'),
         meta: { title: '任务分工', icon: 'List', permission: 'task:view' }
       },
+      // 问卷模块：报名问卷列表与填写页
       {
         path: 'questionnaires',
         name: 'questionnaire-list',
@@ -77,12 +97,14 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/questionnaire/QuestionnaireFill.vue'),
         meta: { title: '填写问卷', hidden: true, permission: 'questionnaire:view' }
       },
+      // 提醒模块：定时提醒列表
       {
         path: 'reminders',
         name: 'reminder-list',
         component: () => import('@/views/reminder/ReminderList.vue'),
         meta: { title: '定时提醒', icon: 'Bell', permission: 'reminder:view' }
       },
+      // 系统管理：用户、角色权限、日志中心，统一归入「系统管理」菜单分组
       {
         path: 'system/users',
         name: 'system-users',
@@ -101,6 +123,7 @@ const routes: RouteRecordRaw[] = [
         component: () => import('@/views/log/LogCenter.vue'),
         meta: { title: '日志中心', icon: 'Document', group: '系统管理', permission: 'log:view' }
       },
+      // 403 兜底：已登录但缺少对应权限时由守卫跳转至此，不显示在菜单
       {
         path: '403',
         name: 'forbidden',
@@ -109,6 +132,7 @@ const routes: RouteRecordRaw[] = [
       }
     ]
   },
+  // 404 兜底：未匹配任何路由（含登录前访问的不存在地址）
   {
     path: '/:pathMatch(.*)*',
     name: 'not-found',
@@ -117,19 +141,31 @@ const routes: RouteRecordRaw[] = [
   }
 ]
 
+// history 模式：地址不带 #，需服务端把未匹配路径回退到 index.html
 const router = createRouter({
   history: createWebHistory(),
   routes
 })
 
+/**
+ * 全局前置守卫，按顺序判定：
+ * 1. 设置页面标题；
+ * 2. 公开页直接放行；
+ * 3. 无 token 跳登录页；
+ * 4. 会话缺权限信息时刷新当前用户；
+ * 5. 校验 meta.permission，不通过跳 403。
+ */
 router.beforeEach(async (to) => {
   const userStore = useUserStore()
   const title = to.meta.title as string
+  // 页面标题统一追加应用名，无标题时回退为应用名
   document.title = title ? `${title} - 活动管家` : '活动管家'
 
+  // 公开页无需登录态
   if (to.meta.public) {
     return true
   }
+  // 未登录：一律回到登录页
   if (!userStore.token) {
     return { name: 'login' }
   }
@@ -150,7 +186,9 @@ router.beforeEach(async (to) => {
       return { name: 'login' }
     }
   }
+  // 取页面声明的权限编码，未声明则仅校验登录态
   const permission = to.meta.permission as string | undefined
+  // 权限不足：跳转到 403 兜底页
   if (permission && !userStore.hasPermission(permission)) {
     return { name: 'forbidden' }
   }

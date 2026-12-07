@@ -7,7 +7,7 @@ export function listMyMessages() {
   return request<MessageVO[]>({ url: '/messages/mine', method: 'GET' })
 }
 
-/** 未读消息数 */
+/** 未读消息数（接口以字符串返回，展示前需转成数字） */
 export function getUnreadCount() {
   return request<string>({ url: '/messages/unread-count', method: 'GET' })
 }

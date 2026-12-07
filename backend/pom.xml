@@ -106,6 +106,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-data-redis</artifactId>
         </dependency>
+        <!-- 全文搜索：Elasticsearch，报名问卷页按活动标题/介绍/地点检索 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-elasticsearch</artifactId>
+        </dependency>
         <!-- 消息队列：Kafka 事件总线，业务事件异步驱动数据大屏刷新 -->
         <dependency>
             <groupId>org.springframework.kafka</groupId>

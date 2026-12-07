@@ -16,6 +16,9 @@ import java.util.List;
 
 /**
  * Spring Web 控制器：站内消息接口（列表、未读数、标记已读）。
+ *
+ * <p>消息由任务派发、提醒触发、报名审核等业务动作自动写入，接口只提供本人消息的
+ * 读取与已读标记，不提供发送入口。所有接口均隐含登录态，仅作用于当前用户的数据。</p>
  */
 @Tag(name = "站内消息")
 @RestController
@@ -25,18 +28,40 @@ public class MessageController {
 
     private final MessageService messageService;
 
+    /**
+     * 查询当前登录用户的站内消息列表。
+     *
+     * <p>按时间倒序返回，包含已读与未读，用于消息中心列表渲染。</p>
+     *
+     * @return 消息视图对象列表
+     */
     @Operation(summary = "我的消息列表")
     @GetMapping("/mine")
     public Result<List<MessageVO>> listMine() {
         return Result.success(messageService.listMine());
     }
 
+    /**
+     * 统计当前登录用户的未读消息数。
+     *
+     * <p>用于前端角标轮询，只计数不返回消息内容。</p>
+     *
+     * @return 未读消息数量
+     */
     @Operation(summary = "我的未读消息数")
     @GetMapping("/unread-count")
     public Result<Long> unreadCount() {
         return Result.success(messageService.unreadCount());
     }
 
+    /**
+     * 将指定消息标记为已读。
+     *
+     * <p>仅能操作属于当前用户的消息，重复标记不报错。</p>
+     *
+     * @param id 消息主键
+     * @return 无业务数据的成功结果
+     */
     @Operation(summary = "标记已读")
     @PutMapping("/{id}/read")
     public Result<Void> markRead(@PathVariable Long id) {
@@ -44,6 +69,13 @@ public class MessageController {
         return Result.success();
     }
 
+    /**
+     * 将当前登录用户的全部未读消息标记为已读。
+     *
+     * <p>批量更新，影响范围仅限本人消息；无未读消息时同样返回成功。</p>
+     *
+     * @return 无业务数据的成功结果
+     */
     @Operation(summary = "全部标记已读")
     @PutMapping("/read-all")
     public Result<Void> markAllRead() {

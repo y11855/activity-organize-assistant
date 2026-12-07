@@ -5,15 +5,20 @@ import { listChatMessages, sendChatMessage } from '@/api/chat'
 import { useUserStore } from '@/stores'
 import type { ChatMessageVO } from '@/types'
 
+// 当前活动 ID：同时用于拉取历史消息与建立 WebSocket 连接
 const props = defineProps<{ activityId: string }>()
 
 const userStore = useUserStore()
+// 消息列表，历史消息与 WebSocket 实时消息合并展示
 const messages = ref<ChatMessageVO[]>([])
 const input = ref('')
 const sending = ref(false)
+// 连接状态，用于顶部提示「实时连接中」或「连接中」
 const connected = ref(false)
+// 消息列表容器引用，用于发送后自动滚动到底部
 const listRef = ref<HTMLDivElement>()
 
+// WebSocket 实例与重连定时器；closed 标记组件已卸载，避免卸载后继续重连
 let socket: WebSocket | null = null
 let retryTimer: number | undefined
 let closed = false
@@ -35,6 +40,7 @@ function append(message: ChatMessageVO) {
   scrollToBottom()
 }
 
+/** 拉取当前活动的历史消息并定位到底部 */
 async function loadHistory() {
   try {
     messages.value = await listChatMessages(props.activityId)
@@ -44,6 +50,7 @@ async function loadHistory() {
   }
 }
 
+/** 建立 WebSocket 连接；断线后 5 秒自动重连，组件卸载后不再重连 */
 function connect() {
   if (closed) {
     return
@@ -70,6 +77,7 @@ function connect() {
   }
 }
 
+/** 发送消息：内容去空白后提交，成功后清空输入并追加到列表 */
 async function onSend() {
   const content = input.value.trim()
   if (!content || sending.value) {
@@ -87,6 +95,7 @@ async function onSend() {
   }
 }
 
+/** Enter 发送，Shift + Enter 换行 */
 function onKeydown(event: Event) {
   const keyboard = event as KeyboardEvent
   if (keyboard.key === 'Enter' && !keyboard.shiftKey) {
@@ -95,19 +104,23 @@ function onKeydown(event: Event) {
   }
 }
 
+/** 判断消息是否由当前用户发送，用于气泡左右对齐 */
 function isMine(message: ChatMessageVO) {
   return String(message.senderId) === String(userStore.userInfo?.id)
 }
 
+/** 时间简化显示：只保留月-日与时分 */
 function formatTime(time: string) {
   return time ? time.replace('T', ' ').slice(5, 16) : ''
 }
 
+// 挂载后加载历史消息并建立实时连接
 onMounted(() => {
   loadHistory()
   connect()
 })
 
+// 卸载时标记关闭并释放连接，防止内存泄漏
 onUnmounted(() => {
   closed = true
   window.clearTimeout(retryTimer)
@@ -117,6 +130,7 @@ onUnmounted(() => {
 
 <template>
   <div class="chat">
+    <!-- 连接状态与可见范围提示 -->
     <div class="chat__status">
       <el-tag :type="connected ? 'success' : 'info'" size="small">
         {{ connected ? '实时连接中' : '连接中…' }}
@@ -124,6 +138,7 @@ onUnmounted(() => {
       <span class="chat__hint">仅活动参与成员可见</span>
     </div>
 
+    <!-- 消息列表：本人消息靠右显示 -->
     <div ref="listRef" class="chat__list">
       <div
         v-for="message in messages"
@@ -140,6 +155,7 @@ onUnmounted(() => {
       <el-empty v-if="!messages.length" description="还没有讨论，说点什么吧" :image-size="60" />
     </div>
 
+    <!-- 输入区：Enter 发送，Shift + Enter 换行 -->
     <div class="chat__editor">
       <el-input
         v-model="input"
@@ -158,6 +174,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+/* 聊天区整体纵向布局 */
 .chat {
   display: flex;
   flex-direction: column;
@@ -184,6 +201,7 @@ onUnmounted(() => {
     border-radius: 8px;
   }
 
+  /* 消息气泡：本人气泡使用主题色并靠右 */
   &__item {
     display: flex;
     flex-direction: column;
@@ -219,6 +237,7 @@ onUnmounted(() => {
     border: 1px solid var(--el-border-color-lighter);
   }
 
+  /* 输入区：文本域与发送按钮底部对齐 */
   &__editor {
     display: flex;
     gap: 8px;

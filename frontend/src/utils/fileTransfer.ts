@@ -25,14 +25,18 @@ export async function sha256Hex(data: BufferSource): Promise<string> {
     .join('')
 }
 
+/** 分片上传进度：percent 为整体百分比，uploadedChunks/totalChunks 用于展示「第 N / M 片」 */
 export interface ChunkProgress {
   percent: number
   uploadedChunks: number
   totalChunks: number
 }
 
+/** 分片上传可选配置：既支持新上传，也支持凭 uploadId 续传 */
 export interface ChunkUploadOptions {
+  /** 所属活动 ID，初始化上传会话时提交 */
   activityId: string
+  /** 暂停信号：abort 后当前上传抛 UploadPausedError */
   signal: AbortSignal
   /** 续传时传入已有会话 ID，跳过 init 直接查已传分片 */
   uploadId?: string
@@ -41,10 +45,13 @@ export interface ChunkUploadOptions {
   description?: string
   /** 演示用：让指定分片第一次上传时数据损坏，触发服务端校验失败与自动重传 */
   corruptIndex?: number
+  /** 会话初始化回调，页面据此记录 uploadId 以便续传 */
   onInit?: (info: ChunkInitVO) => void
+  /** 进度回调，串行上传时逐片刷新 */
   onProgress?: (progress: ChunkProgress) => void
   /** 某个分片失败（success=false）或重传成功（success=true） */
   onRetry?: (index: number, success: boolean) => void
+  /** 阶段回调：上传中 / 合并中 / 已暂停，页面据此切换状态文案 */
   onPhase?: (phase: 'uploading' | 'merging' | 'paused') => void
 }
 
@@ -85,6 +92,7 @@ export async function uploadChunked(file: File, options: ChunkUploadOptions): Pr
     loadedBytes += chunkLength(file, init, index)
   })
 
+  // 上报整体进度：inflight 为当前片已上传的字节数
   const report = (inflight = 0) => {
     const percent = file.size ? Math.min(100, Math.round(((loadedBytes + inflight) / file.size) * 100)) : 0
     options.onProgress?.({ percent, uploadedChunks: done.size, totalChunks: init.totalChunks })
@@ -136,10 +144,12 @@ export async function uploadChunked(file: File, options: ChunkUploadOptions): Pr
   return mergeChunks(init.uploadId)
 }
 
+// 计算第 index 片的字节数：最后一片可能不足 chunkSize
 function chunkLength(file: File, init: ChunkInitVO, index: number) {
   return Math.min(init.chunkSize, file.size - index * init.chunkSize)
 }
 
+// 按索引切出第 index 片数据
 function chunkOf(file: File, init: ChunkInitVO, index: number): Blob {
   const start = index * init.chunkSize
   return file.slice(start, start + chunkLength(file, init, index))
@@ -154,6 +164,7 @@ function damage(buffer: ArrayBuffer): Blob {
   return new Blob([bytes])
 }
 
+// 重试前的短暂等待，避免失败后立刻重打请求
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
@@ -163,17 +174,25 @@ function sleep(ms: number) {
  * 暂停时保留已下载数据，再次调用 start() 会带 Range 从断点继续。
  */
 export class ResumableDownload {
+  /** 已接收的二进制片段，暂停后不清空，续传时继续追加 */
   private chunks: Uint8Array[] = []
+  /** 已接收字节数，同时作为下一次 Range 请求的起点 */
   private loaded = 0
+  /** 文件总字节数，服务端未返回长度时为 0 */
   private total = 0
+  /** 当前请求的中止器，pause() 触发 abort 即中断当前流 */
   private controller: AbortController | null = null
 
   constructor(
+    /** 下载地址（含 /api 前缀） */
     private readonly url: string,
+    /** 保存到本地的文件名 */
     private readonly fileName: string,
+    /** 进度回调：参数为已下载字节数与总字节数 */
     private readonly onProgress: (loaded: number, total: number) => void
   ) {}
 
+  /** 暂停下载：中止当前请求，已接收数据保留供续传 */
   pause() {
     this.controller?.abort()
   }
@@ -253,6 +272,7 @@ export class ResumableDownload {
   }
 }
 
+// 解析文件总大小：优先 Content-Range，其次 Content-Length（206 时需加上已下载偏移）
 function parseTotal(response: Response, fallback: number, loaded: number): number {
   const contentRange = response.headers.get('Content-Range')
   if (contentRange && contentRange.includes('/')) {

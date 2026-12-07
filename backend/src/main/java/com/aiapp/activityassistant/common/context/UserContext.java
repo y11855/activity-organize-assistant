@@ -10,6 +10,9 @@ import java.util.Set;
 /**
  * 当前登录用户上下文（ThreadLocal）：保存用户 ID、角色与权限编码，供权限控制使用。
  * Web 请求由 Shiro 的 BearerTokenFilter 填充；异步线程（如 Agent 编排）需显式 set/clear。
+ *
+ * <p>ThreadLocal 值随线程复用存活，Web 请求必须在过滤器 finally 中调用 {@link #clear()}，
+ * 否则线程被重新借用时会读到上一个用户的身份，造成越权。异步线程须自行保证清理。</p>
  */
 public class UserContext {
 
@@ -82,6 +85,9 @@ public class UserContext {
         return getPermissions().contains(code);
     }
 
+    /**
+     * 清空当前线程的全部上下文，必须与 set 成对调用，防止线程池复用导致身份串号。
+     */
     public static void clear() {
         CURRENT_USER_ID.remove();
         USER_NAME.remove();

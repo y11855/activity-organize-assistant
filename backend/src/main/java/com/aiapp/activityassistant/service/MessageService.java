@@ -8,7 +8,10 @@ import com.baomidou.mybatisplus.extension.service.IService;
 import java.util.List;
 
 /**
- * 业务接口：站内消息领域的能力定义
+ * 业务接口：站内消息领域的能力定义。
+ *
+ * <p>消息按类型区分活动参与、任务分配、活动讨论与管理通知，未读状态用于前端红点与未读数。
+ * 讨论类通知额外做去重：同一活动只保留一条未读提醒，避免群聊刷屏。</p>
  */
 public interface MessageService extends IService<Message> {
 
@@ -33,22 +36,24 @@ public interface MessageService extends IService<Message> {
                               String senderName, String content);
 
     /**
-     * 我的消息列表（新到旧）
+     * 我的消息列表（新到旧）。
      */
     List<MessageVO> listMine();
 
     /**
-     * 我的未读消息数
+     * 我的未读消息数。
      */
     long unreadCount();
 
     /**
-     * 标记单条已读（仅本人消息）
+     * 标记单条已读（仅本人消息）。
+     *
+     * @throws com.aiapp.activityassistant.common.exception.BusinessException 消息不存在或不属于当前用户时抛出
      */
     void markRead(Long id);
 
     /**
-     * 全部标记已读
+     * 全部标记已读。
      */
     void markAllRead();
 }

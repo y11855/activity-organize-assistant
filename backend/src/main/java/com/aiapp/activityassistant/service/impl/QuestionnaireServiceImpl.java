@@ -47,7 +47,10 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：报名问卷领域的具体逻辑（生成、发布、答卷提交、统计与 Excel 导出）
+ * 业务实现：报名问卷领域的具体逻辑（生成、发布、答卷提交、统计与 Excel 导出）。
+ *
+ * <p>问卷分报名问卷（type=1）与活动反馈问卷（type=2）：前者随活动发布生成、活动结束自动截止，
+ * 后者在活动结束后由用户填写。点赞与浏览行为会上报 Kafka，由 Flink 聚合兴趣标签供推荐使用。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -62,6 +65,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     private final ActivityEventPublisher eventPublisher;
     private final UserBehaviorPublisher behaviorPublisher;
 
+    /**
+     * 为活动生成默认报名问卷，已存在时直接复用，保证一个活动只有一份报名问卷。
+     */
     @Override
     public Long generate(Long activityId) {
         activityService.checkManage(activityId, "questionnaire:manage");
@@ -82,6 +88,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return q.getId();
     }
 
+    /**
+     * 发布问卷，状态置为已发布（1）。
+     */
     @Override
     public void publish(Long id) {
         Questionnaire q = getById(id);
@@ -92,6 +101,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         }
     }
 
+    /**
+     * 截止问卷，状态置为已截止（2），之后不再接受新的答卷。
+     */
     @Override
     public void close(Long id) {
         Questionnaire q = getById(id);
@@ -102,6 +114,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         }
     }
 
+    /**
+     * 查询活动下的全部问卷，参与成员即可查看。
+     */
     @Override
     public List<QuestionnaireVO> listByActivity(Long activityId) {
         activityService.checkAccess(activityId);
@@ -114,6 +129,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         }).collect(Collectors.toList());
     }
 
+    /**
+     * 编辑问卷基础信息与题目，未传题目时保留原有题目。
+     *
+     * @throws BusinessException 问卷不存在或无问卷管理权限时抛出
+     */
     @Override
     public void update(Long id, QuestionnaireSaveDTO dto) {
         Questionnaire q = getById(id);
@@ -131,6 +151,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         updateById(q);
     }
 
+    /**
+     * 分页查询我创建的活动下的问卷，并补报名人数。
+     */
     @Override
     public PageVO<QuestionnaireVO> listMine(PageQuery query) {
         Long currentUserId = UserContext.getCurrentUserId();
@@ -149,6 +172,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 分页查询全部已发布的报名问卷，供所有登录用户浏览与填写。
+     */
     @Override
     public PageVO<QuestionnaireVO> listPublished(PageQuery query) {
         Page<Questionnaire> page = page(new Page<>(query.getPage(), query.getSize()),
@@ -161,6 +187,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 获取问卷详情，附带所属活动的展示信息、点赞与报名状态，供填写页使用。
+     *
+     * @throws BusinessException 问卷不存在时抛出
+     */
     @Override
     public QuestionnaireVO detail(Long id) {
         Questionnaire q = getById(id);
@@ -185,6 +216,14 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return vo;
     }
 
+    /**
+     * 提交答卷：同一用户对同一问卷只保留一条记录，重复提交按更新处理。
+     *
+     * <p>报名问卷在活动结束时间到达后即拒绝提交，与定时任务自动截止形成双保险；
+     * 提交成功后向活动创建人的大屏推送报名事件。</p>
+     *
+     * @throws BusinessException 问卷不存在、未发布、已截止或活动已结束时抛出
+     */
     @Override
     public void submitResponse(Long id, ResponseSubmitDTO dto) {
         Questionnaire q = getById(id);
@@ -236,7 +275,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         publishRegistration(q, response.getRespondentName());
     }
 
-    /** 报名事件投递给活动创建人的大屏（异步，不影响报名主流程） */
+    /**
+     * 报名事件投递给活动创建人的大屏（异步，不影响报名主流程）。
+     */
     private void publishRegistration(Questionnaire q, String respondentName) {
         Activity activity = activityService.getById(q.getActivityId());
         if (activity != null) {
@@ -245,6 +286,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         }
     }
 
+    /**
+     * 查询报名人员明细，按提交时间倒序，可按报名状态过滤。
+     *
+     * @throws BusinessException 问卷不存在或无报名管理权限时抛出
+     */
     @Override
     public List<QuestionnaireResponseVO> listResponses(Long questionnaireId, Integer status) {
         Questionnaire q = getById(questionnaireId);
@@ -270,6 +316,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         }).collect(Collectors.toList());
     }
 
+    /**
+     * 报名统计看板：总人数、按状态分组与按日期时间线，时间线按日期升序便于前端画图。
+     */
     @Override
     public ResponseStatisticsVO statistics(Long questionnaireId) {
         Questionnaire q = getById(questionnaireId);
@@ -306,6 +355,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return vo;
     }
 
+    /**
+     * 导出报名人员 Excel：内存生成字节流返回，不落临时文件。
+     */
     @Override
     public byte[] exportResponses(Long questionnaireId) {
         Questionnaire q = getById(questionnaireId);
@@ -334,6 +386,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return out.toByteArray();
     }
 
+    /**
+     * 自动关闭已到活动结束时间的报名问卷，由调度器周期调用。
+     *
+     * @return 本轮关闭的问卷数量
+     */
     @Override
     public int closeExpiredQuestionnaires() {
         // 只处理已发布的报名问卷（type=1）；反馈问卷（type=2）活动结束后才填写，不受截止影响
@@ -361,6 +418,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return count;
     }
 
+    /**
+     * 确保活动反馈问卷存在并处于已发布状态，不存在则按默认模板创建。
+     */
     @Override
     public Long ensureFeedbackQuestionnaire(Long activityId) {
         Questionnaire existing = getOne(new LambdaQueryWrapper<Questionnaire>()
@@ -388,6 +448,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return q.getId();
     }
 
+    /**
+     * 点赞问卷：重复点赞视为幂等成功，成功入库后向 Kafka 上报点赞行为。
+     *
+     * @throws BusinessException 问卷不存在时抛出
+     */
     @Override
     public void like(Long id) {
         Questionnaire q = getById(id);
@@ -418,6 +483,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                 activity == null ? null : activity.getTag(), UserBehaviorPublisher.TYPE_LIKE, 0);
     }
 
+    /**
+     * 取消点赞：直接物理删除点赞记录，未点赞时也不报错。
+     */
     @Override
     public void unlike(Long id) {
         likeMapper.delete(new LambdaQueryWrapper<QuestionnaireLike>()
@@ -425,6 +493,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                 .eq(QuestionnaireLike::getUserId, UserContext.getCurrentUserId()));
     }
 
+    /**
+     * 分页查询当前用户点赞过的问卷，按点赞时间倒序。
+     */
     @Override
     public PageVO<QuestionnaireVO> listLiked(PageQuery query) {
         List<QuestionnaireLike> likes = likeMapper.selectList(new LambdaQueryWrapper<QuestionnaireLike>()
@@ -433,6 +504,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return sliceByIds(likes.stream().map(QuestionnaireLike::getQuestionnaireId).distinct().toList(), query);
     }
 
+    /**
+     * 分页查询当前用户已报名的问卷，按报名时间倒序，已取消报名的记录不计入。
+     */
     @Override
     public PageVO<QuestionnaireVO> listRegistered(PageQuery query) {
         Long userId = UserContext.getCurrentUserId();
@@ -455,6 +529,12 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return slice(ordered, query);
     }
 
+    /**
+     * 按兴趣标签推荐活动问卷：取兴趣得分最高的 3 个标签，匹配他人创建且仍在进行的活动。
+     *
+     * <p>冷启动（无兴趣标签）直接返回空，而不是退化为「最新发布」，
+     * 否则推荐结果会与全部已发布列表完全重合、失去推荐意义；已报名的问卷也会被排除。</p>
+     */
     @Override
     public PageVO<QuestionnaireVO> listRecommended(PageQuery query) {
         Long userId = UserContext.getCurrentUserId();
@@ -502,6 +582,11 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return slice(candidates, query);
     }
 
+    /**
+     * 上报浏览/点赞行为到 Kafka，供 Flink 计算兴趣标签。
+     *
+     * <p>属于旁路数据采集：类型不合法或问卷不存在时静默丢弃，不回传错误。</p>
+     */
     @Override
     public void reportBehavior(BehaviorReportDTO dto) {
         String type = dto.getType();
@@ -519,7 +604,7 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     }
 
     /**
-     * 问卷实体转 VO：批量补全活动标题/标签、点赞数、当前用户点赞与报名状态
+     * 问卷实体转 VO：批量补全活动标题/标签、点赞数、当前用户点赞与报名状态。
      */
     private List<QuestionnaireVO> toVOs(List<Questionnaire> questionnaires) {
         List<QuestionnaireVO> vos = new ArrayList<>();
@@ -545,7 +630,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return vos;
     }
 
-    /** 批量填充点赞数与当前用户点赞状态 */
+    /**
+     * 批量填充点赞数与当前用户点赞状态，两次查询覆盖整页数据，避免逐条统计。
+     */
     private void fillLikeInfo(List<QuestionnaireVO> vos) {
         if (vos.isEmpty()) {
             return;
@@ -567,7 +654,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         });
     }
 
-    /** 批量填充当前用户报名状态 */
+    /**
+     * 批量填充当前用户报名状态。
+     */
     private void fillRegisteredInfo(List<QuestionnaireVO> vos) {
         if (vos.isEmpty()) {
             return;
@@ -576,7 +665,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         vos.forEach(vo -> vo.setRegistered(registeredIds.contains(vo.getId())));
     }
 
-    /** 当前用户已报名的问卷 ID 集合（已取消报名的记录不计入） */
+    /**
+     * 当前用户已报名的问卷 ID 集合（已取消报名的记录不计入）。
+     */
     private Set<Long> registeredQuestionnaireIds(Long userId) {
         return responseMapper.selectList(new LambdaQueryWrapper<QuestionnaireResponse>()
                         .select(QuestionnaireResponse::getQuestionnaireId)
@@ -585,7 +676,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                 .stream().map(QuestionnaireResponse::getQuestionnaireId).collect(Collectors.toSet());
     }
 
-    /** 批量统计报名人数，避免逐条查询 */
+    /**
+     * 批量统计报名人数，避免逐条查询。
+     */
     private void fillResponseCount(List<QuestionnaireVO> vos) {
         if (vos.isEmpty()) {
             return;
@@ -599,7 +692,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         vos.forEach(vo -> vo.setResponseCount(countMap.getOrDefault(vo.getId(), 0L).intValue()));
     }
 
-    /** 按问卷 ID 顺序加载并分页（保持点赞/报名的时间倒序） */
+    /**
+     * 按问卷 ID 顺序加载并分页（保持点赞/报名的时间倒序）。
+     */
     private PageVO<QuestionnaireVO> sliceByIds(List<Long> questionnaireIds, PageQuery query) {
         if (questionnaireIds.isEmpty()) {
             return PageVO.of(new ArrayList<>(), 0L, query.getPage(), query.getSize());
@@ -611,7 +706,9 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         return slice(ordered, query);
     }
 
-    /** 内存分页：统一补齐活动信息、点赞与报名状态、报名人数 */
+    /**
+     * 内存分页：统一补齐活动信息、点赞与报名状态、报名人数。
+     */
     private PageVO<QuestionnaireVO> slice(List<Questionnaire> all, PageQuery query) {
         long page = query.getPage();
         long size = query.getSize();

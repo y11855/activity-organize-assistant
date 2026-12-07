@@ -14,8 +14,10 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 
 /**
- * 业务实现：邮箱验证码服务（6 位数字，Redis 存 5 分钟，60 秒重发限制，校验后立即删除（一次性））
- * 通过 SMTP 发送真实邮件，发件账号由 spring.mail.username/password 配置。
+ * 业务实现：邮箱验证码服务（6 位数字，Redis 存 5 分钟，60 秒重发限制，校验后立即删除（一次性））。
+ *
+ * <p>通过 SMTP 发送真实邮件，发件账号由 spring.mail.username/password 配置。
+ * 登录/绑定与忘记密码使用不同的 key 前缀，两类验证码互不影响。</p>
  */
 @Slf4j
 @Service
@@ -39,28 +41,43 @@ public class EmailCodeService {
 
     /**
      * 发送登录/绑定邮箱验证码。
+     *
+     * @throws BusinessException 60 秒内重复发送或邮件发送失败时抛出
      */
     public void send(String email) {
         sendWith(CODE_KEY, LIMIT_KEY, email, "活动管家登录验证码");
     }
 
-    /** 校验登录/绑定邮箱验证码（一次性消费） */
+    /**
+     * 校验登录/绑定邮箱验证码（一次性消费）。
+     *
+     * @throws BusinessException 验证码为空、已过期或错误时抛出
+     */
     public void verify(String email, String code) {
         verifyWith(CODE_KEY, email, code);
     }
 
     /**
      * 发送忘记密码验证码。
+     *
+     * @throws BusinessException 60 秒内重复发送或邮件发送失败时抛出
      */
     public void sendReset(String email) {
         sendWith(RESET_KEY, RESET_LIMIT_KEY, email, "活动管家重置密码验证码");
     }
 
-    /** 校验忘记密码验证码（一次性消费） */
+    /**
+     * 校验忘记密码验证码（一次性消费）。
+     *
+     * @throws BusinessException 验证码为空、已过期或错误时抛出
+     */
     public void verifyReset(String email, String code) {
         verifyWith(RESET_KEY, email, code);
     }
 
+    /**
+     * 发送验证码的公共流程：先用 setIfAbsent 抢占频率限制，再生成验证码并发送邮件。
+     */
     private void sendWith(String codeKey, String limitKey, String email, String subject) {
         String key = normalize(email);
         if (!redisService.setIfAbsent(limitKey + key, "1", LIMIT_TTL)) {
@@ -84,6 +101,9 @@ public class EmailCodeService {
         }
     }
 
+    /**
+     * 校验验证码：先判断是否过期，再一次性删除（无论对错），最后比对内容。
+     */
     private void verifyWith(String codeKey, String email, String code) {
         String key = normalize(email);
         if (code == null || code.isBlank()) {
@@ -99,7 +119,9 @@ public class EmailCodeService {
         }
     }
 
-    /** 邮箱统一转小写去空格，避免大小写导致查不到账号 */
+    /**
+     * 邮箱统一转小写去空格，避免大小写导致查不到账号。
+     */
     public static String normalize(String email) {
         return email == null ? "" : email.trim().toLowerCase();
     }

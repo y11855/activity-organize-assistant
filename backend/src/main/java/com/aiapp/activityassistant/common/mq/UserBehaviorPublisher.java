@@ -13,6 +13,7 @@ import java.util.Map;
 
 /**
  * 用户行为采集生产者：把「问卷页停留」与「点赞」写入 Kafka，供 Flink 实时聚合兴趣得分。
+ *
  * <p>Kafka 不可用时只记日志丢弃该条行为，绝不影响报名、点赞等主流程。</p>
  */
 @Slf4j
@@ -22,7 +23,9 @@ public class UserBehaviorPublisher {
 
     /** 行为主题：Flink 作业订阅该主题计算推荐 */
     public static final String TOPIC = "user-behavior";
+    /** 行为类型：浏览问卷页并上报停留时长 */
     public static final String TYPE_VIEW = "view";
+    /** 行为类型：点赞问卷 */
     public static final String TYPE_LIKE = "like";
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -31,7 +34,9 @@ public class UserBehaviorPublisher {
     private final ObjectMapper objectMapper;
 
     /**
-     * 上报一条用户行为
+     * 上报一条用户行为。
+     *
+     * <p>异步投递，不阻塞调用方；未登录（userId 为空）时直接跳过，避免污染推荐数据。</p>
      *
      * @param userId          用户 ID
      * @param questionnaireId 问卷 ID

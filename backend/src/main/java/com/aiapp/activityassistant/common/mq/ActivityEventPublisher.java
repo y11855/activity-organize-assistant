@@ -21,6 +21,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ActivityEventPublisher {
 
+    /** 事件主题：消费者 {@link ActivityEventConsumer} 订阅该主题刷新大屏 */
     public static final String TOPIC = "activity-events";
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
@@ -28,7 +29,17 @@ public class ActivityEventPublisher {
     private final ObjectMapper objectMapper;
     private final DashboardService dashboardService;
 
-    /** ownerId：大屏数据归属人（活动创建人），为空表示无需推送 */
+    /**
+     * 发布一条活动事件。
+     *
+     * <p>异步投递且不等待结果；Kafka 不可用时降级为本地直接刷新大屏，
+     * 因此调用方无需处理 MQ 异常。</p>
+     *
+     * @param type       事件类型，描述文案会写入消息体的 type 字段
+     * @param ownerId    大屏数据归属人（活动创建人），为空表示无需推送
+     * @param activityId 关联活动 ID，可为空
+     * @param content    大屏实时动态展示的内容摘要
+     */
     public void publish(ActivityEventType type, Long ownerId, Long activityId, String content) {
         if (ownerId == null) {
             return;

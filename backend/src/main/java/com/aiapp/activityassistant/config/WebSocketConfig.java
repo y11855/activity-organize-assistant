@@ -25,6 +25,9 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final ChatHandshakeInterceptor chatHandshakeInterceptor;
     private final RedisConnectionFactory redisConnectionFactory;
 
+    /**
+     * 注册聊天端点：路径不含 context-path，握手阶段由 {@code ChatHandshakeInterceptor} 校验 token。
+     */
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(chatSocketHandler, "/ws/chat")
@@ -32,7 +35,11 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .setAllowedOriginPatterns("*");
     }
 
-    /** 订阅 activity:chat:channel:* 下的所有活动频道 */
+    /**
+     * 订阅 activity:chat:channel:* 下的所有活动频道。
+     *
+     * <p>多实例部署时由 Redis 发布订阅做广播，保证任一节点收到的聊天消息能推给所有在线连接。</p>
+     */
     @Bean
     public RedisMessageListenerContainer chatMessageListenerContainer() {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();

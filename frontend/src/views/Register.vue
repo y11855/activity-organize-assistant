@@ -10,9 +10,15 @@ import { encryptPassword } from '@/utils/loginCrypto'
 
 const router = useRouter()
 const userStore = useUserStore()
+// 注册表单：密码需二次确认，昵称与邮箱为选填项
 const form = ref({ username: '', password: '', confirmPassword: '', nickname: '', email: '' })
+// 提交中标记，防止网络延迟期间重复点击注册
 const loading = ref(false)
 
+/**
+ * 提交注册：依次校验用户名规则、密码长度、二次密码与邮箱格式，
+ * 密码经 RSA 公钥加密后提交，注册成功直接写入登录态并跳转首页。
+ */
 const onRegister = debounce(async () => {
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(form.value.username)) {
     ElMessage.warning('用户名需为 4-20 位字母、数字或下划线')
@@ -62,6 +68,7 @@ const onRegister = debounce(async () => {
 
 <template>
   <div class="register">
+    <!-- 注册面板：账号信息表单与返回登录入口 -->
     <div class="register__panel">
       <h1 class="register__title">创建账号</h1>
       <p class="register__subtitle">注册后即可创建并协作管理活动</p>
@@ -100,6 +107,7 @@ const onRegister = debounce(async () => {
 </template>
 
 <style scoped lang="scss">
+/* 注册页容器：整屏居中，与登录页保持一致的视觉风格 */
 .register {
   height: 100vh;
   display: flex;

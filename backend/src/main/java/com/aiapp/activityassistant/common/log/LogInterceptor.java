@@ -113,12 +113,23 @@ public class LogInterceptor implements HandlerInterceptor {
     private final LogService logService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 记录请求开始时间，供 {@link #afterCompletion} 计算耗时。
+     *
+     * <p>始终放行，鉴权由 Shiro 过滤器负责，这里不做任何拦截判断。</p>
+     */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         request.setAttribute(START_TIME_ATTRIBUTE, System.currentTimeMillis());
         return true;
     }
 
+    /**
+     * 请求结束时组装并异步落库日志。
+     *
+     * <p>响应体由 {@link LogResponseAdvice} 提前暂存、请求体由 {@code CachedBodyFilter} 提前缓存，
+     * 因此此处仍能读到完整报文；异常一律吞掉，避免影响已返回的业务响应。</p>
+     */
     @Override
     public void afterCompletion(HttpServletRequest request, HttpServletResponse response,
             Object handler, Exception ex) {

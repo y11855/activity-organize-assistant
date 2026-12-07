@@ -16,16 +16,22 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * 业务实现：站内消息领域的具体逻辑（发送、列表、未读数与已读标记）
+ * 业务实现：站内消息领域的具体逻辑（发送、列表、未读数与已读标记）。
  */
 @Service
 public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> implements MessageService {
 
+    /**
+     * 发送系统类型消息，等价于指定 {@code MessageType.SYSTEM}。
+     */
     @Override
     public void send(Long userId, String title, String content, Long activityId) {
         send(userId, title, content, activityId, MessageType.SYSTEM);
     }
 
+    /**
+     * 发送指定类型消息，消息初始为未读。
+     */
     @Override
     public void send(Long userId, String title, String content, Long activityId, MessageType type) {
         Message message = new Message();
@@ -38,6 +44,11 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         save(message);
     }
 
+    /**
+     * 发送活动讨论提醒，同一活动存在未读提醒时直接跳过。
+     *
+     * <p>通知正文压缩为单行并截断 120 字，保证列表页排版稳定。</p>
+     */
     @Override
     public void sendDiscussionNotice(Long userId, Long activityId, String activityTitle,
                                      String senderName, String content) {
@@ -59,6 +70,9 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         send(userId, title, senderName + "：" + preview, activityId, MessageType.DISCUSSION);
     }
 
+    /**
+     * 查询当前用户的消息列表，新消息在前，并回填类型标签供前端展示。
+     */
     @Override
     public List<MessageVO> listMine() {
         return list(new LambdaQueryWrapper<Message>()
@@ -78,6 +92,9 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
                 }).toList();
     }
 
+    /**
+     * 统计当前用户的未读消息数（前端红点）。
+     */
     @Override
     public long unreadCount() {
         return count(new LambdaQueryWrapper<Message>()
@@ -85,6 +102,9 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
                 .eq(Message::getReadStatus, 0));
     }
 
+    /**
+     * 标记单条消息已读，只允许操作本人消息。
+     */
     @Override
     public void markRead(Long id) {
         Message message = getById(id);
@@ -99,6 +119,9 @@ public class MessageServiceImpl extends ServiceImpl<MessageMapper, Message> impl
         updateById(message);
     }
 
+    /**
+     * 把当前用户的全部未读消息标记为已读，单条 SQL 批量更新。
+     */
     @Override
     public void markAllRead() {
         update(new LambdaUpdateWrapper<Message>()

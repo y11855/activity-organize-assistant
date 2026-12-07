@@ -29,6 +29,7 @@ public class PageVO<T> implements Serializable {
     /** 每页条数 */
     private Integer size;
 
+    /** 默认空分页：避免接口返回 null 导致前端渲染异常 */
     public PageVO() {
         this.records = Collections.emptyList();
         this.total = 0;
@@ -36,6 +37,9 @@ public class PageVO<T> implements Serializable {
         this.size = 10;
     }
 
+    /**
+     * 构造分页结果，入参沿用 MyBatis-Plus 分页对象的 long 类型，此处统一收敛为 Integer。
+     */
     public PageVO(List<T> records, long total, long page, long size) {
         this.records = records == null ? Collections.emptyList() : records;
         this.total = (int) total;
@@ -43,6 +47,7 @@ public class PageVO<T> implements Serializable {
         this.size = (int) size;
     }
 
+    /** 静态工厂：Controller 层直接由分页查询结果构造响应体 */
     public static <T> PageVO<T> of(List<T> records, long total, long page, long size) {
         return new PageVO<>(records, total, page, size);
     }

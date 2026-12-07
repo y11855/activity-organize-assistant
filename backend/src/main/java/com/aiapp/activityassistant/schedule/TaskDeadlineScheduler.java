@@ -30,6 +30,12 @@ public class TaskDeadlineScheduler {
     private final TaskService taskService;
     private final RedisService redisService;
 
+    /**
+     * 扫描即将到期的任务并给负责人生成提醒。
+     *
+     * <p>与会话无关的后台任务，无登录态，因此不做权限校验；抢锁失败即跳过本轮，
+     * 扫描异常仅记录日志，finally 中释放锁以保证下一轮可正常执行。</p>
+     */
     @Scheduled(cron = "0 * * * * ?")
     public void remindUpcomingTasks() {
         boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);

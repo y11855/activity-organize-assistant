@@ -23,6 +23,12 @@ public class ActivityEventConsumer {
     private final DashboardService dashboardService;
     private final ObjectMapper objectMapper;
 
+    /**
+     * 消费事件消息并刷新对应归属人的大屏数据。
+     *
+     * <p>消息体为扁平 JSON 字符串映射；反序列化或处理失败只记日志、不重新抛出，
+     * 配合 ack-mode=record 提交位点，避免坏消息反复重投阻塞消费。</p>
+     */
     @KafkaListener(topics = ActivityEventPublisher.TOPIC)
     public void onMessage(ConsumerRecord<String, String> record) {
         try {

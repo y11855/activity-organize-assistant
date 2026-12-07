@@ -44,6 +44,11 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
     /** 活动 ID → 该实例上的在线连接 */
     private final Map<Long, Set<WebSocketSession>> rooms = new ConcurrentHashMap<>();
 
+    /**
+     * 连接建立后把会话加入活动对应的房间。
+     *
+     * <p>房间按活动主键隔离，会话集合使用写时复制以支持推送时的并发遍历。</p>
+     */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         Long activityId = activityId(session);
@@ -53,6 +58,9 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
                 activityId, session.getAttributes().get(ATTR_USER_ID), sessions.size());
     }
 
+    /**
+     * 连接关闭后从房间移除会话，房间无人时一并清理，避免连接集合无限增长。
+     */
     @Override
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         Long activityId = activityId(session);
@@ -86,6 +94,7 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
         }
     }
 
+    /** 遍历本机房间的在线连接推送文本消息，顺带剔除已关闭的会话 */
     private void sendToRoom(Long activityId, String json) {
         Set<WebSocketSession> sessions = rooms.get(activityId);
         if (sessions == null || sessions.isEmpty()) {

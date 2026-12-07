@@ -26,6 +26,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;
 
+    /**
+     * 注册幂等与日志拦截器，顺序即执行顺序：幂等先于业务、日志最后。
+     */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         // Shiro 过滤器在 Servlet 层先完成认证并填充 UserContext，这里保持幂等拦截在其之后
@@ -36,6 +39,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
                 .addPathPatterns("/**");
     }
 
+    /**
+     * 把磁盘上传目录映射为 {@code /uploads/**} 静态资源，供前端直接展示附件与头像。
+     */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         // 统一转成绝对路径：外部 Tomcat 的工作目录是 bin/，相对路径会指错地方

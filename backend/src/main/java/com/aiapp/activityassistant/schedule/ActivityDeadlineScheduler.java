@@ -30,6 +30,12 @@ public class ActivityDeadlineScheduler {
     private final QuestionnaireService questionnaireService;
     private final RedisService redisService;
 
+    /**
+     * 扫描活动已结束但仍开放的报名问卷并自动截止。
+     *
+     * <p>抢锁失败即跳过本轮，避免多实例重复关闭；仅有实际关闭记录时才打印日志，
+     * 减少空跑噪音，异常记录后由 finally 释放锁。</p>
+     */
     @Scheduled(cron = "0 * * * * ?")
     public void closeExpiredRegistrations() {
         boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);

@@ -21,6 +21,7 @@ interface TreeNode {
 
 const props = defineProps<{ activityId: string }>()
 
+/** 活动状态码与标签映射 */
 const ACTIVITY_STATUS: Record<number, { text: string; type: TagType }> = {
   0: { text: '草稿', type: 'info' },
   1: { text: '策划中', type: 'primary' },
@@ -30,6 +31,7 @@ const ACTIVITY_STATUS: Record<number, { text: string; type: TagType }> = {
   5: { text: '待确认', type: 'warning' }
 }
 
+/** 任务状态码与标签映射 */
 const TASK_STATUS: Record<number, { text: string; type: TagType }> = {
   0: { text: '待开始', type: 'info' },
   1: { text: '进行中', type: 'primary' },
@@ -37,12 +39,14 @@ const TASK_STATUS: Record<number, { text: string; type: TagType }> = {
   3: { text: '已逾期', type: 'danger' }
 }
 
+/** 问卷状态码与标签映射 */
 const QUESTIONNAIRE_STATUS: Record<number, { text: string; type: TagType }> = {
   0: { text: '未发布', type: 'info' },
   1: { text: '已发布', type: 'success' },
   2: { text: '已截止', type: 'danger' }
 }
 
+/** 事件类型码与标签映射 */
 const EVENT_TYPE: Record<number, { text: string; type: TagType }> = {
   1: { text: '普通事件', type: 'info' },
   2: { text: '关键节点', type: 'primary' },
@@ -50,6 +54,7 @@ const EVENT_TYPE: Record<number, { text: string; type: TagType }> = {
   4: { text: '亮点', type: 'success' }
 }
 
+// 树所需的四类数据源，加载完成后由 computed 统一组装成节点
 const loading = ref(false)
 const detail = ref<ActivityVO | null>(null)
 const files = ref<ActivityFileVO[]>([])
@@ -73,13 +78,16 @@ async function load() {
   loading.value = false
 }
 
+// 活动 ID 变化时重新加载，首次进入立即执行
 watch(() => props.activityId, load, { immediate: true })
 
+/** 文件大小格式化：超过 1MB 显示 MB，否则显示 KB */
 function formatSize(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)}MB`
   return `${Math.round(bytes / 1024)}KB`
 }
 
+/** 组装树结构：根节点为活动，子节点分为概况、任务、物料、问卷、文件与事件 */
 const tree = computed<TreeNode[]>(() => {
   const d = detail.value
   if (!d) return []
@@ -170,6 +178,7 @@ const tree = computed<TreeNode[]>(() => {
 
 <template>
   <div v-loading="loading" class="activity-tree">
+    <!-- 活动分解树：默认全部展开，节点右侧展示状态标签与补充信息 -->
     <el-tree
       v-if="tree.length"
       :data="tree"
@@ -192,6 +201,7 @@ const tree = computed<TreeNode[]>(() => {
 </template>
 
 <style scoped lang="scss">
+/* 树容器：保证加载态与空状态下的最小高度 */
 .activity-tree {
   min-height: 140px;
 }

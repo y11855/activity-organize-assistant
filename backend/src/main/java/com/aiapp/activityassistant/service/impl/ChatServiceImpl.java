@@ -36,6 +36,11 @@ public class ChatServiceImpl implements ChatService {
     private final UserService userService;
     private final MessageService messageService;
 
+    /**
+     * 拉取活动最近的聊天记录，按时间正序返回。
+     *
+     * <p>入库查询按时间倒序取最近 N 条（便于命中索引），返回前再翻正。</p>
+     */
     @Override
     public List<ChatMessageVO> list(Long activityId, int limit) {
         // 创建人 / 参与成员 / 有管理权限的人才能看聊天记录
@@ -51,6 +56,11 @@ public class ChatServiceImpl implements ChatService {
         return messages.stream().map(this::toVO).toList();
     }
 
+    /**
+     * 发送群聊消息并落库。
+     *
+     * <p>落库成功后再补未读提醒：提醒失败只告警，不影响消息本身发送结果。</p>
+     */
     @Override
     public ChatMessageVO send(Long activityId, String content) {
         activityService.checkAccess(activityId);

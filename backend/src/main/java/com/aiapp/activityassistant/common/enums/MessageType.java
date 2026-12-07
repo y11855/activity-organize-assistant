@@ -3,6 +3,9 @@ package com.aiapp.activityassistant.common.enums;
 /**
  * 站内消息类型：用于区分活动参与、讨论、任务等不同来源的通知。
  * 数据库 message.msg_type 保存 code，前端展示 label。
+ *
+ * <p>新增类型只需在此追加常量；历史数据出现未知编码时由 {@link #labelOf(String)} 兜底，
+ * 不会因类型缺失导致消息列表渲染失败。</p>
  */
 public enum MessageType {
 
@@ -27,7 +30,9 @@ public enum MessageType {
     /** 其他系统通知，作为未知类型的兜底 */
     SYSTEM("system", "系统通知");
 
+    /** 存库编码：写入 message.msg_type */
     private final String code;
+    /** 展示名称：接口返回给前端的文案 */
     private final String label;
 
     MessageType(String code, String label) {
@@ -35,10 +40,12 @@ public enum MessageType {
         this.label = label;
     }
 
+    /** 获取存库编码 */
     public String getCode() {
         return code;
     }
 
+    /** 获取展示名称 */
     public String getLabel() {
         return label;
     }

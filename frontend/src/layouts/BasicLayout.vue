@@ -18,6 +18,7 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
+/** 菜单项：path 为路由地址，title 为菜单名称，icon 为 Element Plus 图标名 */
 interface MenuItem {
   path: string
   title: string
@@ -67,6 +68,7 @@ const menuGroups = computed(() => {
   return groups
 })
 
+/** 拉取当前用户信息并覆盖本地缓存，同时决定是否弹出绑定邮箱提醒 */
 async function refreshCurrentUser() {
   try {
     const me = await getCurrentUser()
@@ -89,17 +91,20 @@ async function refreshCurrentUser() {
 }
 
 // ===== 绑定邮箱 =====
+// 弹窗状态：bindCountdown 控制验证码按钮的倒计时禁用
 const bindVisible = ref(false)
 const bindLoading = ref(false)
 const bindCountdown = ref(0)
 const bindForm = ref({ email: '', code: '' })
 
+/** 打开绑定邮箱弹窗并重置表单与倒计时 */
 function openBindDialog() {
   bindForm.value = { email: '', code: '' }
   bindCountdown.value = 0
   bindVisible.value = true
 }
 
+/** 发送绑定邮箱验证码，成功后开始 60 秒倒计时 */
 async function onSendBindCode() {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(bindForm.value.email)) {
     ElMessage.warning('请输入正确的邮箱')
@@ -119,6 +124,7 @@ async function onSendBindCode() {
   }
 }
 
+/** 提交绑定邮箱，成功后同步本地用户信息中的邮箱字段 */
 async function onSubmitBind() {
   if (!bindForm.value.email || !bindForm.value.code) {
     ElMessage.warning('请输入邮箱和验证码')
@@ -141,12 +147,14 @@ async function onSubmitBind() {
 }
 
 // ===== 消息中心 =====
+// 抽屉状态、消息列表、未读数与轮询定时器
 const drawerVisible = ref(false)
 const messages = ref<MessageVO[]>([])
 const unreadCount = ref(0)
 const messagesLoading = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | undefined
 
+/** 刷新未读消息数，失败静默处理以免轮询频繁弹错 */
 async function refreshUnread() {
   try {
     unreadCount.value = Number(await getUnreadCount())
@@ -155,6 +163,7 @@ async function refreshUnread() {
   }
 }
 
+/** 打开消息抽屉并加载最新消息列表 */
 async function openDrawer() {
   drawerVisible.value = true
   messagesLoading.value = true
@@ -165,6 +174,7 @@ async function openDrawer() {
   }
 }
 
+/** 标记单条消息为已读，并同步刷新未读数 */
 async function doReadMessage(msg: MessageVO) {
   if (msg.readStatus === 0) {
     await markMessageRead(msg.id)
@@ -189,6 +199,7 @@ function onClickMessage(msg: MessageVO) {
   router.push(target)
 }
 
+/** 全部标记已读，并把本地列表状态同步为已读 */
 async function doReadAll() {
   await markAllMessagesRead()
   messages.value.forEach((m) => (m.readStatus = 1))
@@ -197,12 +208,14 @@ async function doReadAll() {
 
 const onReadAll = debounce(doReadAll, 300)
 
+/** 退出登录：通知后端注销，清空本地登录态并跳转登录页 */
 function onLogout() {
   apiLogout().catch(() => {})
   userStore.logout()
   router.push('/login')
 }
 
+/** 头像菜单命令分发：我的参与、绑定邮箱与退出登录 */
 function onUserCommand(command: string) {
   if (command === 'participations') {
     router.push({ name: 'my-participations' })
@@ -231,14 +244,15 @@ onUnmounted(() => {
 
 <template>
   <el-container class="layout">
+    <!-- 侧边栏：Logo 与按权限过滤后的菜单 -->
     <el-aside :width="`var(--app-sidebar-width)`" class="layout__aside">
       <div class="layout__logo">活动管家</div>
       <el-menu
         :default-active="route.path"
         router
         background-color="transparent"
-        text-color="#606266"
-        active-text-color="#4f6280"
+        text-color="var(--el-text-color-regular)"
+        active-text-color="var(--el-color-primary-dark-2)"
       >
         <el-menu-item v-for="m in topMenus" :key="m.path" :index="m.path">
           <el-icon v-if="m.icon">
@@ -262,6 +276,7 @@ onUnmounted(() => {
     </el-aside>
     <el-container>
       <el-header class="layout__header">
+        <!-- 顶栏：当前页标题、消息铃铛与用户下拉菜单 -->
         <span>{{ route.meta?.title }}</span>
         <div class="layout__right">
           <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99" class="layout__bell">
@@ -282,11 +297,13 @@ onUnmounted(() => {
         </div>
       </el-header>
       <el-main class="layout__main">
+        <!-- 内容区：业务页面出口 -->
         <RouterView />
       </el-main>
     </el-container>
   </el-container>
 
+  <!-- 消息中心抽屉：展示未读消息，点击跳转对应业务模块 -->
   <el-drawer v-model="drawerVisible" title="消息中心" size="420px">
     <div class="msg__toolbar">
       <span>未读 {{ unreadCount }} 条</span>
@@ -316,6 +333,7 @@ onUnmounted(() => {
     </div>
   </el-drawer>
 
+  <!-- 绑定邮箱弹窗：未绑定邮箱时自动弹出，可选择稍后再说 -->
   <el-dialog v-model="bindVisible" title="绑定邮箱" width="440px">
     <p class="bind__tip">绑定邮箱后，下次可直接用邮箱验证码登录。也可以点「稍后再说」跳过。</p>
     <el-form :model="bindForm" label-width="72px" @keyup.enter="onSubmitBind">
@@ -339,12 +357,13 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
+/* 布局骨架：左侧菜单固定宽度，右侧内容自适应 */
 .layout {
   height: 100%;
 
   &__aside {
-    background-color: #fafbfc;
-    border-right: 1px solid #ebeef5;
+    background-color: var(--el-bg-color);
+    border-right: 1px solid var(--app-color-border);
   }
 
   &__logo {
@@ -353,9 +372,9 @@ onUnmounted(() => {
     padding-left: 20px;
     font-size: 16px;
     font-weight: 600;
-    color: #303133;
+    color: var(--el-text-color-primary);
     letter-spacing: 1px;
-    border-bottom: 1px solid #ebeef5;
+    border-bottom: 1px solid var(--app-color-border);
   }
 
   :deep(.el-menu) {
@@ -371,24 +390,24 @@ onUnmounted(() => {
   }
 
   :deep(.el-menu-item.is-active) {
-    background-color: #edf1f6;
+    background-color: var(--el-color-primary-light-9);
     font-weight: 500;
   }
 
   :deep(.el-menu-item:hover),
   :deep(.el-sub-menu__title:hover) {
-    background-color: #f2f4f7;
+    background-color: var(--app-color-fill);
   }
 
   &__header {
     height: var(--app-header-height);
     line-height: var(--app-header-height);
-    background-color: #fff;
+    background-color: var(--el-bg-color);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    border-bottom: 1px solid #ebeef5;
-    color: #303133;
+    border-bottom: 1px solid var(--app-color-border);
+    color: var(--el-text-color-primary);
   }
 
   &__right {
@@ -412,13 +431,14 @@ onUnmounted(() => {
   }
 }
 
+/* 消息中心抽屉 */
 .msg {
   &__toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     margin-bottom: 12px;
-    color: #909399;
+    color: var(--app-color-muted);
     font-size: 13px;
   }
 
@@ -427,14 +447,14 @@ onUnmounted(() => {
     border-radius: 6px;
     cursor: pointer;
     margin-bottom: 8px;
-    background: #f5f7fa;
+    background: var(--app-color-fill);
 
     &--unread {
-      background: #eef2f7;
+      background: var(--el-color-primary-light-9);
     }
 
     &:hover {
-      background: #e8edf4;
+      background: var(--el-color-primary-light-8);
     }
   }
 
@@ -463,25 +483,26 @@ onUnmounted(() => {
   }
 
   &__time {
-    color: #c0c4cc;
-    font-size: 12px;
+    color: var(--app-color-weak);
+    font-size: var(--app-font-caption);
     font-weight: 400;
   }
 
   &__content {
-    color: #606266;
+    color: var(--el-text-color-regular);
     font-size: 13px;
     white-space: pre-wrap;
     line-height: 1.6;
   }
 }
 
+/* 绑定邮箱弹窗 */
 .bind {
   &__tip {
     margin: 0 0 16px;
     font-size: 13px;
     line-height: 1.6;
-    color: #909399;
+    color: var(--app-color-muted);
   }
 
   &__code {

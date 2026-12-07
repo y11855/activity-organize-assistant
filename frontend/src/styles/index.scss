@@ -1,5 +1,6 @@
 @use 'element-plus/theme-chalk/dark/css-vars.css';
 
+/* 设计 token：布局尺寸、主题色、圆角与字号统一在此定义 */
 :root {
   --app-header-height: 56px;
   --app-sidebar-width: 220px;
@@ -15,8 +16,22 @@
 
   /* 页面底色改为更柔和的浅灰 */
   --el-bg-color-page: #f6f7f9;
+
+  /* 设计 token：颜色、字号、圆角统一在这里定义，页面只引用变量，避免同类元素全站长得不一样 */
+  --app-radius-sm: 4px;
+  --app-radius-md: 8px;
+  --app-font-caption: 12px;
+  --app-font-body: 14px;
+  --app-font-title: 16px;
+  --app-font-display: 26px;
+  --app-color-muted: var(--el-text-color-secondary);
+  --app-color-weak: var(--el-text-color-placeholder);
+  --app-color-border: var(--el-border-color-lighter);
+  --app-color-surface: var(--el-bg-color);
+  --app-color-fill: var(--el-fill-color-light);
 }
 
+/* 全局基础：根节点撑满视口并清除默认间距 */
 html,
 body,
 #app {
@@ -33,7 +48,27 @@ body {
   background-color: var(--el-bg-color-page);
 }
 
+/* 链接默认使用主题色并去掉下划线 */
 a {
   color: var(--el-color-primary);
   text-decoration: none;
+}
+
+/* 列表分页：全站统一右下对齐，各页面直接复用，不再复制粘贴样式 */
+.list-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* 返回按钮：全站统一固定在页面左上角 */
+.page-back {
+  margin-bottom: 12px;
+  color: var(--app-color-muted);
+}
+
+/* 次要说明文字：统一的弱化字号与颜色 */
+.text-muted {
+  color: var(--app-color-muted);
+  font-size: var(--app-font-caption);
 }

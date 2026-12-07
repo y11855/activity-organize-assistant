@@ -43,6 +43,12 @@ public class FeedbackNotifyScheduler {
     private final MessageService messageService;
     private final RedisService redisService;
 
+    /**
+     * 扫描已到结束时间且未通知的进行中活动，逐个触发反馈通知。
+     *
+     * <p>以「状态为进行中 + 结束时间已过 + 未通知标记」作为扫描范围；单个活动处理失败
+     * 只记录日志并继续下一个，不影响整轮扫描；抢锁失败说明其他实例正在处理，本轮直接返回。</p>
+     */
     @Scheduled(cron = "0 * * * * ?")
     public void scanAndNotify() {
         boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);
@@ -71,6 +77,14 @@ public class FeedbackNotifyScheduler {
         }
     }
 
+    /**
+     * 为单个活动补齐反馈问卷并向有效报名者发送填写邀请。
+     *
+     * <p>无报名问卷或无有效报名者时直接标记已通知并结束，避免同一活动被反复扫描；
+     * 反馈问卷缺失时自动创建；站内消息逐条发送，单个用户失败不影响其他人。</p>
+     *
+     * @param activity 待处理的活动
+     */
     private void notifyFeedback(Activity activity) {
         Long activityId = activity.getId();
         // 1. 报名问卷（type=1）
@@ -124,6 +138,11 @@ public class FeedbackNotifyScheduler {
         markNotified(activity);
     }
 
+    /**
+     * 标记活动已发送反馈通知，同时把活动状态推进为已完成。
+     *
+     * @param activity 已处理的活动
+     */
     private void markNotified(Activity activity) {
         activity.setFeedbackNotified(1);
         activity.setStatus(3); // 已完成

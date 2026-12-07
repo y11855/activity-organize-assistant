@@ -17,8 +17,10 @@ import { debounce, formatDate } from '@/utils'
 import { encryptPassword } from '@/utils/loginCrypto'
 
 const userStore = useUserStore()
+// 是否具备用户管理权限，无权限时隐藏新建用户与操作列
 const canManage = computed(() => userStore.hasPermission('system:user:manage'))
 
+// 列表查询状态：关键字、状态筛选与分页参数
 const loading = ref(false)
 const list = ref<UserAdminVO[]>([])
 const total = ref(0)
@@ -27,8 +29,10 @@ const size = ref(10)
 const keyword = ref('')
 const statusFilter = ref<number | ''>('')
 
+// 角色字典，供新建用户与分配角色下拉使用
 const roles = ref<RoleVO[]>([])
 
+// 新建用户弹窗状态
 const createVisible = ref(false)
 const creating = ref(false)
 const createForm = ref({
@@ -39,16 +43,19 @@ const createForm = ref({
   status: 1
 })
 
+// 分配角色弹窗状态：roleTarget 为当前操作的用户
 const roleVisible = ref(false)
 const roleSaving = ref(false)
 const roleTarget = ref<UserAdminVO | null>(null)
 const selectedRoleIds = ref<string[]>([])
 
+// 重置密码弹窗状态：pwdTarget 为当前操作的用户
 const pwdVisible = ref(false)
 const pwdSaving = ref(false)
 const pwdTarget = ref<UserAdminVO | null>(null)
 const newPassword = ref('')
 
+/** 按关键字、状态与分页参数查询用户列表 */
 async function loadList() {
   loading.value = true
   try {
@@ -65,22 +72,26 @@ async function loadList() {
   }
 }
 
+/** 角色字典懒加载，已加载过则直接复用 */
 async function loadRoles() {
   if (roles.value.length) return
   roles.value = await listRoles()
 }
 
+/** 搜索：回到第一页后重新查询 */
 function onSearch() {
   page.value = 1
   loadList()
 }
 
+/** 打开新建用户弹窗，重置表单并预加载角色字典 */
 function openCreate() {
   loadRoles()
   createForm.value = { username: '', nickname: '', password: '', roleIds: [], status: 1 }
   createVisible.value = true
 }
 
+/** 创建用户：校验用户名、密码规则与角色，密码加密后提交 */
 async function doSubmitCreate() {
   const form = createForm.value
   if (!/^[a-zA-Z0-9_]{4,20}$/.test(form.username)) {
@@ -116,6 +127,7 @@ async function doSubmitCreate() {
   }
 }
 
+/** 打开分配角色弹窗，回显用户已有角色 */
 async function openRoles(row: UserAdminVO) {
   await loadRoles()
   roleTarget.value = row
@@ -123,6 +135,7 @@ async function openRoles(row: UserAdminVO) {
   roleVisible.value = true
 }
 
+/** 保存用户角色，至少保留一个角色 */
 async function doSubmitRoles() {
   if (!roleTarget.value) return
   if (!selectedRoleIds.value.length) {
@@ -142,6 +155,7 @@ async function doSubmitRoles() {
   }
 }
 
+/** 启用或禁用账号：禁用需二次确认，禁用后该用户立即下线 */
 async function doToggleStatus(row: UserAdminVO) {
   const next = row.status === 1 ? 0 : 1
   if (next === 0) {
@@ -162,12 +176,14 @@ async function doToggleStatus(row: UserAdminVO) {
   }
 }
 
+/** 打开重置密码弹窗并清空输入 */
 function openReset(row: UserAdminVO) {
   pwdTarget.value = row
   newPassword.value = ''
   pwdVisible.value = true
 }
 
+/** 重置密码：密码加密后提交，该用户需重新登录 */
 async function doSubmitReset() {
   if (!pwdTarget.value) return
   if (newPassword.value.length < 6 || newPassword.value.length > 20) {
@@ -187,6 +203,7 @@ async function doSubmitReset() {
   }
 }
 
+/** 删除用户：二次确认后执行，操作不可恢复 */
 async function doDeleteUser(row: UserAdminVO) {
   try {
     await ElMessageBox.confirm(`确定删除用户「${row.username}」？此操作不可恢复。`, '提示', {
@@ -216,6 +233,7 @@ onMounted(loadList)
 <template>
   <el-card>
     <template #header>
+      <!-- 页头：模块标题、搜索筛选与新建用户入口 -->
       <div class="user__header">
         <span>用户管理</span>
         <div class="user__toolbar">
@@ -237,6 +255,7 @@ onMounted(loadList)
       </div>
     </template>
 
+    <!-- 用户表格：操作列仅在具备管理权限时展示 -->
     <el-table :data="list" v-loading="loading" border>
       <el-table-column prop="username" label="用户名" min-width="120" />
       <el-table-column prop="nickname" label="昵称" min-width="120" />
@@ -273,6 +292,7 @@ onMounted(loadList)
       </template>
     </el-table>
 
+    <!-- 分页：存在数据时展示 -->
     <div v-if="total > 0" class="list-pagination">
       <el-pagination
         v-model:current-page="page"
@@ -284,6 +304,7 @@ onMounted(loadList)
       />
     </div>
 
+    <!-- 新建用户弹窗 -->
     <el-dialog v-model="createVisible" title="新建用户" width="480px">
       <el-form :model="createForm" label-width="80px">
         <el-form-item label="用户名">
@@ -313,6 +334,7 @@ onMounted(loadList)
       </template>
     </el-dialog>
 
+    <!-- 分配角色弹窗 -->
     <el-dialog v-model="roleVisible" title="分配角色" width="420px">
       <el-form label-width="80px">
         <el-form-item label="用户">
@@ -330,6 +352,7 @@ onMounted(loadList)
       </template>
     </el-dialog>
 
+    <!-- 重置密码弹窗 -->
     <el-dialog v-model="pwdVisible" title="重置密码" width="420px">
       <el-form label-width="80px">
         <el-form-item label="用户">
@@ -348,12 +371,7 @@ onMounted(loadList)
 </template>
 
 <style scoped lang="scss">
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
+/* 页头与工具栏布局 */
 .user {
   &__header {
     display: flex;

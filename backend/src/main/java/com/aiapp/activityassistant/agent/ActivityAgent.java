@@ -28,6 +28,10 @@ import java.util.Objects;
  *
  * 新流程：发起人勾选生成项 → AI 生成草稿（本类，异步）→ 发起人预览/编辑 → 手动确认发布。
  * AI 只产出草稿，不直接写入任务/物料/问卷/提醒等业务表，避免未经确认就发布内容。
+ *
+ * <p>草稿生成在异步线程执行，因此需要显式构造登录态；写入前后各校验一次活动状态，
+ * 保证进行中的状态变更（如取消）不会被草稿回写覆盖；生成失败时回退到待策划，
+ * 允许发起人重新触发而不必重建活动。</p>
  */
 @Slf4j
 @Component
@@ -47,6 +51,11 @@ public class ActivityAgent {
     /**
      * 异步生成活动内容草稿。
      * 通过独立 Bean 的代理调用，{@code @Async} 生效：接口立即返回，生成在后台执行。
+     *
+     * <p>成功后活动进入待确认并写入草稿内容，同时清理详情缓存使前端立即可见。</p>
+     *
+     * @param activityId 活动主键
+     * @param options 发起人勾选的生成项
      */
     @Async
     public void generateDraft(Long activityId, ActivityGenerateDTO options) {
@@ -110,6 +119,12 @@ public class ActivityAgent {
 
     /**
      * 生成活动复盘总结：综合策划方案 + 参与者反馈问卷 + 发起人事件记录
+     *
+     * <p>复盘结果写回活动并同步把状态置为已完成；AI 调用失败时返回占位文案，
+     * 不抛异常给调用方，发起人可稍后重试生成。</p>
+     *
+     * @param activityId 活动主键
+     * @return 复盘总结正文，活动不存在时返回 {@code null}
      */
     public String review(Long activityId) {
         Activity activity = activityService.getById(activityId);

@@ -7,10 +7,13 @@ import dayjs from 'dayjs'
 import { listMyReminders, cancelReminder } from '@/api/reminder'
 import type { ReminderVO } from '@/types'
 
+/** 路由实例：跳转活动列表页创建提醒 */
 const router = useRouter()
+/** 提醒列表与加载状态 */
 const reminders = ref<ReminderVO[]>([])
 const loading = ref(false)
 
+/** 提醒状态映射：文案与标签颜色 */
 const statusMap: Record<number, { label: string; type: 'primary' | 'success' | 'warning' | 'info' | 'danger' }> = {
   0: { label: '待触发', type: 'warning' },
   1: { label: '已发送', type: 'success' },
@@ -18,8 +21,10 @@ const statusMap: Record<number, { label: string; type: 'primary' | 'success' | '
   3: { label: '发送失败', type: 'danger' }
 }
 
+/** 触发时间格式化为「年-月-日 时:分」 */
 const formatTime = (t: string) => (t ? dayjs(t).format('YYYY-MM-DD HH:mm') : '')
 
+/** 加载发给我的提醒列表 */
 async function load() {
   loading.value = true
   try {
@@ -29,6 +34,7 @@ async function load() {
   }
 }
 
+/** 取消提醒：仅待触发状态可取消，二次确认后调用接口并刷新列表 */
 const onCancel = async (r: ReminderVO) => {
   if (r.status !== 0) {
     ElMessage.warning('只有待触发的提醒可以取消')
@@ -44,20 +50,24 @@ const onCancel = async (r: ReminderVO) => {
   load()
 }
 
+/** 首次挂载时加载提醒列表 */
 onMounted(load)
 </script>
 
 <template>
   <el-card v-loading="loading">
     <template #header>
+      <!-- 顶部标题栏：标题与创建提醒入口两端对齐 -->
       <div class="reminder__header">
         <span>发给我的提醒</span>
         <el-button type="primary" link @click="router.push('/activities')">去活动中创建提醒</el-button>
       </div>
     </template>
 
+    <!-- 空状态：没有任何提醒时给出创建路径引导 -->
     <el-empty v-if="!reminders.length" description="暂无提醒，可在活动详情中给自己或成员创建定时提醒" />
 
+    <!-- 提醒时间线：按触发时间排列，待触发的提醒可取消 -->
     <el-timeline v-else>
       <el-timeline-item
         v-for="r in reminders"
@@ -93,6 +103,7 @@ onMounted(load)
 </template>
 
 <style scoped lang="scss">
+/* 提醒页布局：标题栏、卡片、内容与底部时间行 */
 .reminder {
   &__header {
     display: flex;

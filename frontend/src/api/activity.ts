@@ -2,6 +2,7 @@
 import { request } from './request'
 import type {
   ActivityVO,
+  ActivitySearchVO,
   ActivitySaveDTO,
   ActivityDraftVO,
   GenerateOptions,
@@ -23,6 +24,11 @@ export function listMyActivities(params: PageQuery = {}) {
 /** 分页获取我作为参与成员的活动列表 */
 export function listMyParticipations(params: PageQuery = {}) {
   return request<PageVO<ActivityVO>>({ url: '/activities/participated', method: 'GET', params })
+}
+
+/** 全文搜索可报名活动（Elasticsearch：标题/介绍/地点/标签） */
+export function searchActivities(params: PageQuery & { keyword: string }) {
+  return request<PageVO<ActivitySearchVO>>({ url: '/activities/search', method: 'GET', params })
 }
 
 /** 活动详情 */

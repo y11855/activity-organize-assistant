@@ -20,6 +20,9 @@ import java.util.Map;
 /**
  * WebSocket 握手鉴权：浏览器无法自定义 Header，token 通过查询参数传递。
  * 连接地址：ws://host/api/ws/chat?token=xxx&activityId=1
+ *
+ * <p>鉴权失败直接以 HTTP 状态码拒绝握手：令牌无效返回 401，活动标识缺失返回 400，
+ * 无活动访问权限返回 403，客户端据此区分「需要重新登录」与「无权进入该群聊」。</p>
  */
 @Slf4j
 @Component
@@ -30,6 +33,19 @@ public class ChatHandshakeInterceptor implements HandshakeInterceptor {
     private final ActivityService activityService;
     private final RbacService rbacService;
 
+    /**
+     * 握手前完成令牌解析、活动标识校验与活动访问权限判断。
+     *
+     * <p>权限校验复用了活动详情的数据权限，通过临时写入 {@link UserContext} 在非请求线程中
+     * 构造登录态，校验结束后无论成功失败都清理线程上下文，避免残留污染后续操作；
+     * 校验通过后把活动与用户标识写入会话属性，供后续推送时定位房间。</p>
+     *
+     * @param request 握手请求，查询参数中携带令牌与活动标识
+     * @param response 握手响应，鉴权失败时设置对应状态码
+     * @param wsHandler 目标处理器
+     * @param attributes 会话属性容器
+     * @return 是否允许建立连接
+     */
     @Override
     public boolean beforeHandshake(ServerHttpRequest request, ServerHttpResponse response,
             WebSocketHandler wsHandler, Map<String, Object> attributes) {

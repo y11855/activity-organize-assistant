@@ -15,6 +15,7 @@ import { CHUNK_THRESHOLD, ResumableDownload, UploadPausedError, uploadChunked } 
 import type { ActivityFileVO } from '@/types'
 import { formatDate } from '@/utils'
 
+/** 当前路由参数：活动 id 决定资料归属 */
 const route = useRoute()
 const router = useRouter()
 const activityId = String(route.params.id)
@@ -25,9 +26,11 @@ const MAX_FILE_SIZE = 1024 * 1024 * 1024
 const MAX_CONCURRENT = 1
 
 /* ===================== 资料列表 ===================== */
+/** 活动资料列表与加载状态 */
 const files = ref<ActivityFileVO[]>([])
 const loading = ref(false)
 
+/** 加载当前活动的资料列表 */
 async function loadFiles() {
   loading.value = true
   try {
@@ -37,6 +40,7 @@ async function loadFiles() {
   }
 }
 
+/** 删除单个资料：先二次确认，删除成功后重新拉取列表 */
 async function removeFile(file: ActivityFileVO) {
   try {
     await ElMessageBox.confirm(`确认删除「${file.name}」？`, '提示', { type: 'warning' })
@@ -53,8 +57,10 @@ async function removeFile(file: ActivityFileVO) {
 }
 
 /* ===================== 上传任务 ===================== */
+/** 上传任务状态：上传中、已暂停、服务端合并中、已完成、失败 */
 type TaskStatus = 'uploading' | 'paused' | 'merging' | 'done' | 'error'
 
+/** 单个文件的上传任务结构 */
 interface UploadTask {
   key: string
   name: string
@@ -71,9 +77,11 @@ interface UploadTask {
   controller?: AbortController
 }
 
+/** 上传任务队列、演示坏块开关 */
 const tasks = ref<UploadTask[]>([])
 const demoCorrupt = ref(false)
 
+/** 任务状态对应文案 */
 const statusText: Record<TaskStatus, string> = {
   uploading: '上传中',
   paused: '已暂停',
@@ -82,6 +90,7 @@ const statusText: Record<TaskStatus, string> = {
   error: '失败'
 }
 
+/** 任务状态对应标签颜色 */
 const statusType: Record<TaskStatus, 'primary' | 'warning' | 'info' | 'success' | 'danger'> = {
   uploading: 'primary',
   paused: 'info',
@@ -97,14 +106,17 @@ const totalPercent = computed(() => {
   return Math.round(sum / tasks.value.length)
 })
 
+/** 待执行任务队列与当前并发数，用于串行控制上传 */
 const jobQueue: Array<() => Promise<void>> = []
 let runningJobs = 0
 
+/** 任务入队并立即尝试调度 */
 function enqueue(job: () => Promise<void>) {
   jobQueue.push(job)
   runNextJob()
 }
 
+/** 在并发上限内依次取出任务执行，无论成功失败都继续调度后续任务 */
 function runNextJob() {
   while (runningJobs < MAX_CONCURRENT && jobQueue.length) {
     const job = jobQueue.shift()!
@@ -118,12 +130,14 @@ function runNextJob() {
   }
 }
 
+/** 选择文件后交给统一的入队逻辑处理 */
 function onUploadChange(uploadItem: { raw?: File }) {
   if (uploadItem.raw) {
     addFiles([uploadItem.raw])
   }
 }
 
+/** 校验文件大小后创建上传任务：小文件直传，大文件分片并自动入队 */
 function addFiles(list: File[]) {
   list.forEach((file) => {
     if (!file.size) {
@@ -153,6 +167,7 @@ function addFiles(list: File[]) {
   })
 }
 
+/** 小文件直传：按请求进度更新百分比，成功后刷新资料列表 */
 async function runSmallTask(task: UploadTask) {
   task.status = 'uploading'
   task.tip = '上传中...'
@@ -171,6 +186,10 @@ async function runSmallTask(task: UploadTask) {
   }
 }
 
+/**
+ * 分片上传：支持续传（传入 uploadId）、暂停中断与坏块重传
+ * 通过回调同步分片进度、合并阶段与重传提示，完成后清理会话记录
+ */
 async function runChunkTask(task: UploadTask, uploadId?: string) {
   task.status = 'uploading'
   task.tip = uploadId
@@ -231,23 +250,28 @@ async function runChunkTask(task: UploadTask, uploadId?: string) {
   }
 }
 
+/** 暂停分片上传：中断当前请求，由 uploadChunked 抛出暂停异常 */
 function pauseTask(task: UploadTask) {
   task.controller?.abort()
 }
 
+/** 继续已暂停的分片上传：沿用原 uploadId 续传 */
 function resumeTask(task: UploadTask) {
   enqueue(() => runChunkTask(task, task.uploadId))
 }
 
+/** 失败重试：分片任务续传，小文件任务重新直传 */
 function retryTask(task: UploadTask) {
   enqueue(() => (task.chunked ? runChunkTask(task, task.uploadId) : runSmallTask(task)))
 }
 
+/** 移除任务：先中断进行中的请求，再从任务列表删除 */
 function removeTask(task: UploadTask) {
   task.controller?.abort()
   tasks.value = tasks.value.filter((item) => item.key !== task.key)
 }
 
+/** 进度条状态映射：完成成功、失败异常、暂停与合并中警告 */
 function progressStatus(task: UploadTask) {
   if (task.status === 'done') return 'success'
   if (task.status === 'error') return 'exception'
@@ -256,6 +280,7 @@ function progressStatus(task: UploadTask) {
 }
 
 /* ===================== 断点续传：会话持久化 ===================== */
+/** 本地保存的分片上传会话快照 */
 interface SavedSession {
   uploadId: string
   fileName: string
@@ -264,6 +289,7 @@ interface SavedSession {
   uploaded: number
 }
 
+/** 会话存储键（按活动隔离）、待续传会话、续传文件选择框与目标会话 */
 const sessionKey = computed(() => `activity-file-sessions:${activityId}`)
 const pendingSessions = ref<SavedSession[]>([])
 const resumeInput = ref<HTMLInputElement>()
@@ -283,6 +309,7 @@ function persistSessions() {
   sessionStorage.setItem(sessionKey.value, JSON.stringify(list))
 }
 
+/** 从本地会话中移除已结束的上传记录 */
 function removeSession(uploadId?: string) {
   if (!uploadId) return
   const raw = sessionStorage.getItem(sessionKey.value)
@@ -319,11 +346,13 @@ async function loadPendingSessions() {
   sessionStorage.setItem(sessionKey.value, JSON.stringify(alive))
 }
 
+/** 触发系统文件选择框，用于挑选要续传的本地文件 */
 function pickResume(session: SavedSession) {
   resumeTarget.value = session
   resumeInput.value?.click()
 }
 
+/** 校验所选文件与原文件同名同大小后，按已传分片数恢复进度并重新入队续传 */
 function onResumePicked(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
@@ -361,12 +390,14 @@ function onResumePicked(event: Event) {
   enqueue(() => runChunkTask(task, target.uploadId))
 }
 
+/** 放弃某个未完成的分片上传会话 */
 function dropSession(session: SavedSession) {
   pendingSessions.value = pendingSessions.value.filter((item) => item.uploadId !== session.uploadId)
   removeSession(session.uploadId)
 }
 
 /* ===================== 下载：进度 + 暂停 / 续传 ===================== */
+/** 单个下载任务的状态：进度、已下载字节、暂停与完成标记 */
 interface DownloadState {
   percent: number
   loaded: number
@@ -376,8 +407,10 @@ interface DownloadState {
   instance?: ResumableDownload
 }
 
+/** 下载状态集合，以文件 id 或 package 为键区分并发下载 */
 const downloads = reactive<Record<string, DownloadState>>({})
 
+/** 初始化并启动下载：复用已有实例以支持暂停后继续，进度回调持续更新百分比 */
 function beginDownload(key: string, url: string, name: string) {
   if (downloads[key]?.done) {
     delete downloads[key]
@@ -396,6 +429,7 @@ function beginDownload(key: string, url: string, name: string) {
   runDownload(key, name)
 }
 
+/** 执行下载：完成后置为 100%，失败时区分主动暂停与真实错误再提示 */
 function runDownload(key: string, name: string) {
   const state = downloads[key]
   if (!state?.instance) {
@@ -418,6 +452,7 @@ function runDownload(key: string, name: string) {
     })
 }
 
+/** 暂停下载并标记状态，避免被当成失败提示 */
 function pauseDownload(key: string) {
   const state = downloads[key]
   if (!state?.instance) {
@@ -427,15 +462,18 @@ function pauseDownload(key: string) {
   state.paused = true
 }
 
+/** 下载单个资料文件 */
 function downloadFile(file: ActivityFileVO) {
   beginDownload(file.id, fileDownloadUrl(file.id), file.name)
 }
 
+/** 打包下载当前活动全部资料（服务端实时压缩为 zip） */
 function downloadPackage() {
   beginDownload('package', packageDownloadUrl(activityId), '活动资料.zip')
 }
 
 /* ===================== 其它 ===================== */
+/** 字节数格式化为 MB / KB 展示 */
 function formatSize(bytes: number) {
   if (bytes >= 1024 * 1024) {
     return `${(bytes / 1024 / 1024).toFixed(1)}MB`
@@ -443,10 +481,12 @@ function formatSize(bytes: number) {
   return `${Math.round(bytes / 1024)}KB`
 }
 
+/** 返回活动详情页 */
 function backToActivity() {
   router.push({ name: 'activity-detail', params: { id: activityId } })
 }
 
+/** 页面挂载：加载资料列表，并向服务端核对待续传的分片会话 */
 onMounted(async () => {
   await loadFiles()
   await loadPendingSessions()
@@ -455,15 +495,21 @@ onMounted(async () => {
 
 <template>
   <div>
+    <!-- 返回固定在左上，与全站交互位置保持一致 -->
+    <el-button link class="page-back" @click="backToActivity">
+      <el-icon><ArrowLeft /></el-icon>
+      返回活动详情
+    </el-button>
+    <!-- 顶部卡片：资料标题、打包下载入口与上传/下载状态区 -->
     <el-card>
       <template #header>
+        <!-- 页面标题栏：说明文案与一键打包下载按钮两端对齐 -->
         <div class="page-header">
           <div>
             <h2>活动资料</h2>
             <div class="page-tip">大文件（PPT / 视频等）自动分片上传，小文件可整批拖入；上传与下载都支持断点续传。</div>
           </div>
           <div>
-            <el-button @click="backToActivity">返回活动详情</el-button>
             <el-button type="primary" :disabled="!files.length" @click="downloadPackage">
               一键打包下载 .zip
             </el-button>
@@ -543,6 +589,7 @@ onMounted(async () => {
       <input ref="resumeInput" type="file" class="hidden-input" @change="onResumePicked" />
     </el-card>
 
+    <!-- 资料列表卡片：展示文件名、大小、上传人等信息，操作列支持下载与删除 -->
     <el-card style="margin-top: 16px">
       <template #header>资料列表（{{ files.length }}）</template>
       <el-table v-loading="loading" :data="files" border>
@@ -578,6 +625,7 @@ onMounted(async () => {
 </template>
 
 <style scoped lang="scss">
+/* 页面标题栏：左侧标题说明、右侧操作按钮两端对齐 */
 .page-header {
   display: flex;
   align-items: center;
@@ -588,11 +636,13 @@ onMounted(async () => {
   }
 }
 
+/* 页面说明文案：次要色小字号 */
 .page-tip {
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 
+/* 整包下载行：文件名、进度条、状态提示与暂停按钮横向排列 */
 .download-row {
   display: flex;
   align-items: center;
@@ -611,6 +661,7 @@ onMounted(async () => {
   }
 }
 
+/* 未完成分片上传提示块：浅黄底强调，可继续或放弃 */
 .resume {
   margin-bottom: 12px;
   padding: 10px 12px;
@@ -639,6 +690,7 @@ onMounted(async () => {
   }
 }
 
+/* 上传拖拽区：图标、提示文案与分片说明 */
 .uploader {
   &__icon {
     font-size: 40px;
@@ -658,10 +710,12 @@ onMounted(async () => {
   }
 }
 
+/* 演示坏块开关：与上传区拉开间距 */
 .demo-switch {
   margin-top: 8px;
 }
 
+/* 上传任务区：单个任务卡片与底部总进度 */
 .tasks {
   margin-top: 12px;
 
@@ -676,6 +730,7 @@ onMounted(async () => {
   }
 }
 
+/* 单个上传任务：头部信息、进度条与状态提示 */
 .task {
   padding: 10px 0;
   border-bottom: 1px dashed var(--el-border-color-lighter);
@@ -711,6 +766,7 @@ onMounted(async () => {
   }
 }
 
+/* 隐藏的续传文件选择框，仅通过按钮触发 */
 .hidden-input {
   display: none;
 }

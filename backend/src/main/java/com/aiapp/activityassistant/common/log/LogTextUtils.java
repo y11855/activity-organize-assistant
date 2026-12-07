@@ -20,6 +20,7 @@ public final class LogTextUtils {
             "(\"(?:password|oldPassword|newPassword|confirmPassword|code|captchaCode|token)\"\\s*:\\s*\")[^\"]*(\")",
             Pattern.CASE_INSENSITIVE);
 
+    /** 工具类：禁止实例化 */
     private LogTextUtils() {
     }
 

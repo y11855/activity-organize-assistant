@@ -2,6 +2,7 @@
 import JSEncrypt from 'jsencrypt'
 import { request } from '@/api/request'
 
+// 后端返回的 RSA 公钥（PEM 格式字符串）
 interface PublicKeyVO {
   publicKey: string
 }

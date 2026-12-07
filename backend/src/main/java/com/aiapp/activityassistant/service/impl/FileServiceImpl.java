@@ -95,6 +95,14 @@ public class FileServiceImpl implements FileService {
     @Value("${app.max-file-size:1073741824}")
     private long maxFileSize;
 
+    /**
+     * 小文件直传：校验大小、扩展名与活动访问权限，落盘后建记录并通知活动成员。
+     *
+     * <p>activityId 为空时（如问卷封面）只落盘不建记录，因此不校验活动权限；
+     * 文件大小超过直传阈值时要求改走分片上传。</p>
+     *
+     * @throws BusinessException 文件为空、超限、类型不允许或无权访问活动时抛出
+     */
     @Override
     public FileUploadVO upload(Long activityId, String name, String description, MultipartFile file) {
         if (file == null || file.isEmpty()) {
@@ -140,6 +148,11 @@ public class FileServiceImpl implements FileService {
                 urlOf(stored.relativePath));
     }
 
+    /**
+     * 初始化分片上传会话：校验权限与文件大小，生成 uploadId 并写入会话元数据。
+     *
+     * <p>分片大小由服务端统一下发，客户端必须按此切分，否则合并时大小校验不通过。</p>
+     */
     @Override
     public ChunkInitVO initChunk(ChunkInitDTO dto) {
         activityService.checkAccess(dto.getActivityId());
@@ -174,6 +187,9 @@ public class FileServiceImpl implements FileService {
         return new ChunkInitVO(uploadId, size, totalChunks);
     }
 
+    /**
+     * 查询上传会话进度：已上传分片序号、是否已合并，供客户端断点续传。
+     */
     @Override
     public ChunkStatusVO chunkStatus(String uploadId) {
         JSONObject meta = readMeta(uploadId);
@@ -188,6 +204,13 @@ public class FileServiceImpl implements FileService {
         return vo;
     }
 
+    /**
+     * 上传单个分片：校验大小为服务端切分值，并重算 SHA-256 与客户端声明值比对。
+     *
+     * <p>校验失败只影响该分片，客户端重传该片即可，不影响其他已上传分片。</p>
+     *
+     * @throws BusinessException 会话不存在、越权、序号越界或校验失败时抛出
+     */
     @Override
     public void uploadChunk(String uploadId, int index, String sha256, MultipartFile chunk) {
         JSONObject meta = readMeta(uploadId);
@@ -225,6 +248,14 @@ public class FileServiceImpl implements FileService {
         }
     }
 
+    /**
+     * 合并分片为最终文件，并生成文件记录、通知活动成员。
+     *
+     * <p>幂等：会话元数据里已记录 fileId 时直接返回已有记录，重复合并不会产生第二条数据。
+     * 合并时边写边算 SHA-256，得到整文件指纹；合并成功后只清理分片正文，保留会话元数据。</p>
+     *
+     * @throws BusinessException 会话不存在、越权、分片缺失或合并失败时抛出
+     */
     @Override
     public ActivityFileVO merge(String uploadId) {
         JSONObject meta = readMeta(uploadId);
@@ -292,6 +323,9 @@ public class FileServiceImpl implements FileService {
         return toVO(record, uploaderName(record.getUploaderId()), creatorIdOf(record.getActivityId()));
     }
 
+    /**
+     * 查询活动下的文件列表，含上传人姓名与当前用户的删除权限标记。
+     */
     @Override
     public List<ActivityFileVO> listByActivity(Long activityId) {
         activityService.checkAccess(activityId);
@@ -305,6 +339,9 @@ public class FileServiceImpl implements FileService {
         return files.stream().map(f -> toVO(f, nameMap.getOrDefault(f.getUploaderId(), ""), creatorId)).toList();
     }
 
+    /**
+     * 查询活动下的文件实体列表，供打包下载直接使用，避免多余的对象转换。
+     */
     @Override
     public List<ActivityFile> listEntitiesByActivity(Long activityId) {
         activityService.checkAccess(activityId);
@@ -313,6 +350,11 @@ public class FileServiceImpl implements FileService {
                 .orderByDesc(ActivityFile::getCreateTime));
     }
 
+    /**
+     * 获取文件并校验当前用户可访问其所属活动，供下载入口复用。
+     *
+     * @throws BusinessException 文件不存在或无权访问活动时抛出
+     */
     @Override
     public ActivityFile requireFile(Long id) {
         ActivityFile file = fileMapper.selectById(id);
@@ -324,6 +366,13 @@ public class FileServiceImpl implements FileService {
         return file;
     }
 
+    /**
+     * 删除文件记录与磁盘文件。
+     *
+     * <p>先删物理文件再删记录：物理删除失败只告警，避免记录残留导致列表反复报错。</p>
+     *
+     * @throws BusinessException 非文件上传人、非活动创建人且无文件管理权限时抛出
+     */
     @Override
     public void delete(Long id) {
         ActivityFile file = requireFile(id);
@@ -344,13 +393,17 @@ public class FileServiceImpl implements FileService {
         log.info("[资料删除] fileId={}, 操作人={}", id, currentUserId);
     }
 
-    /** 活动创建人 ID，用于计算文件删除权限 */
+    /**
+     * 活动创建人 ID，用于计算文件删除权限。
+     */
     private Long creatorIdOf(Long activityId) {
         Activity activity = activityService.getById(activityId);
         return activity == null ? null : activity.getCreatorId();
     }
 
-    /** 分片会话只能由发起上传的本人操作，避免拿到 uploadId 后越权续传 */
+    /**
+     * 分片会话只能由发起上传的本人操作，避免拿到 uploadId 后越权续传。
+     */
     private void requireSessionOwner(JSONObject meta) {
         Long uploaderId = meta.getLong("uploaderId");
         if (uploaderId != null && !uploaderId.equals(UserContext.getCurrentUserId())) {
@@ -358,7 +411,9 @@ public class FileServiceImpl implements FileService {
         }
     }
 
-    /** 文件说明去除首尾空白并限制长度 */
+    /**
+     * 文件说明去除首尾空白并限制长度，防止超长内容撑坏通知与列表排版。
+     */
     private String trimDescription(String description) {
         if (description == null) {
             return null;
@@ -370,7 +425,11 @@ public class FileServiceImpl implements FileService {
         return value.length() > 500 ? value.substring(0, 500) : value;
     }
 
-    /** 上传后同步通知活动创建者与其他参与成员（上传人自己不重复通知） */
+    /**
+     * 上传后同步通知活动创建者与其他参与成员（上传人自己不重复通知）。
+     *
+     * <p>通知属于旁路逻辑，单个成员发送失败只告警，不影响上传结果。</p>
+     */
     private void notifyMembers(ActivityFile record) {
         Activity activity = activityService.getById(record.getActivityId());
         if (activity == null) {
@@ -413,7 +472,9 @@ public class FileServiceImpl implements FileService {
     private record StoredFile(String relativePath, long size, String sha256) {
     }
 
-    /** 落盘并计算整体 SHA-256，返回相对路径/大小/摘要 */
+    /**
+     * 落盘并计算整体 SHA-256，返回相对路径、大小与摘要。
+     */
     private StoredFile store(String ext, InputStream in) throws IOException {
         Path target = finalPath(ext);
         Files.createDirectories(target.getParent());
@@ -477,7 +538,9 @@ public class FileServiceImpl implements FileService {
         }
     }
 
-    /** 合并完成后只删分片正文，保留 meta.json */
+    /**
+     * 合并完成后只删分片正文，保留 meta.json 以支撑重复合并的幂等判断。
+     */
     private void deleteChunkParts(String uploadId) throws IOException {
         Path dir = chunkDir(uploadId);
         if (!Files.exists(dir)) {
@@ -504,7 +567,9 @@ public class FileServiceImpl implements FileService {
         return vo;
     }
 
-    /** 走 /uploads 静态映射，图片/PDF 可直接预览 */
+    /**
+     * 走 /api/uploads 静态映射，图片与 PDF 可直接在页面内预览。
+     */
     private String urlOf(String relativePath) {
         return "/api/uploads/" + relativePath.replace('\\', '/');
     }
@@ -517,7 +582,9 @@ public class FileServiceImpl implements FileService {
         return user == null || user.getNickname() == null ? "" : user.getNickname();
     }
 
-    /** 去掉客户端可能带上的目录，避免路径穿越 */
+    /**
+     * 去掉客户端可能带上的目录，避免路径穿越；超长文件名截断保留尾部扩展名。
+     */
     private String sanitizeName(String original) {
         if (original == null || original.isBlank()) {
             return "未命名文件";

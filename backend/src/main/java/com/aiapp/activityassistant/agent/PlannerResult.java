@@ -10,7 +10,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Agent 规划阶段产出（AI 生成的待确认内容）
+ * Agent 规划阶段产出（AI 生成的待确认内容）。
+ *
+ * <p>所有字段都是草稿态数据，尚未落库到任务、物料、问卷与提醒等业务表；
+ * 发起人确认发布后才会按字段逐项转为正式记录，未勾选的生成项保持空集合。</p>
  */
 @Data
 public class PlannerResult {

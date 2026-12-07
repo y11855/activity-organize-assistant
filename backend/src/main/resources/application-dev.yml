@@ -85,6 +85,12 @@ spring:
           max-idle: 8
           min-idle: 2
           max-wait: 3000ms
+  # 全文搜索：报名问卷页按活动标题/介绍/地点检索。
+  # 本地用 docker 单节点启动（关闭安全认证），ES 未启动时搜索接口兜底走 MySQL LIKE，不影响其他功能
+  elasticsearch:
+    uris: ${ES_URIS:http://localhost:9200}
+    connection-timeout: 3s
+    socket-timeout: 5s
 
 logging:
   level:

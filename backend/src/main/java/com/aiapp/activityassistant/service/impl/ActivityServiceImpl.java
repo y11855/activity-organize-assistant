@@ -28,6 +28,7 @@ import com.aiapp.activityassistant.mapper.MaterialMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireResponseMapper;
 import com.aiapp.activityassistant.mapper.ReminderMapper;
+import com.aiapp.activityassistant.service.ActivitySearchService;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.MessageService;
 import com.aiapp.activityassistant.service.TaskService;
@@ -59,7 +60,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：活动领域的具体逻辑（权限校验、详情缓存、AI 草稿与发布编排）
+ * 业务实现：活动领域的具体逻辑（权限校验、详情缓存、AI 草稿与发布编排）。
+ *
+ * <p>状态机：待策划（0）→ 策划中（1）→ 待确认（5）→ 执行中（2）→ 已完成（3），
+ * 任意非生成中状态均可转为已取消（4）。详情读取带 Redis 缓存，所有写操作后必须失效缓存，
+ * 发布与取消还会同步维护全文搜索索引。</p>
  */
 @Slf4j
 @Service
@@ -82,6 +87,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     private final UserService userService;
     private final IdempotentKeyGenerator idempotentKeyGenerator;
     private final ActivityEventPublisher eventPublisher;
+    private final ActivitySearchService activitySearchService;
 
     /** 草稿 JSON 序列化/反序列化共用 JacksonConfig 中配置的 draftObjectMapper（支持 LocalDateTime） */
     @Qualifier("draftObjectMapper")
@@ -98,6 +104,12 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     @org.springframework.beans.factory.annotation.Autowired
     private ActivityAgent activityAgent;
 
+    /**
+     * 一句话发起活动，落库为待策划草稿。
+     *
+     * <p>活动标签为 AI 推荐算法的输入维度，必须命中预设枚举；
+     * 勾选的成员会立即收到参与通知，通知失败不影响活动创建。</p>
+     */
     @Override
     public Long create(ActivitySaveDTO dto) {
         Long currentUserId = UserContext.getCurrentUserId();
@@ -123,6 +135,13 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return activity.getId();
     }
 
+    /**
+     * 触发 AI 生成活动内容草稿，状态置为策划中后异步交给 Agent。
+     *
+     * <p>先落库并清缓存再发起异步任务，前端轮询详情即可看到策划中状态。</p>
+     *
+     * @throws BusinessException 无权限、状态不允许生成或未勾选生成项时抛出
+     */
     @Override
     public void generate(Long id, ActivityGenerateDTO options) {
         checkOwnership(id);
@@ -149,6 +168,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         activityAgent.generateDraft(id, options);
     }
 
+    /**
+     * 读取 AI 生成的内容草稿，供预览与编辑。
+     *
+     * @throws BusinessException 草稿为空（尚未生成或已发布）时抛出前置条件异常
+     */
     @Override
     public ActivityDraftVO draft(Long id) {
         checkOwnership(id);
@@ -162,6 +186,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return readDraft(activity.getDraftContent());
     }
 
+    /**
+     * 保存发起人对草稿的编辑，同时同步活动介绍字段。
+     *
+     * @throws BusinessException 非待确认状态时抛出状态冲突
+     */
     @Override
     public void updateDraft(Long id, ActivityDraftVO draft) {
         checkOwnership(id);
@@ -181,6 +210,13 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         log.info("[活动] 草稿已更新, activityId={}", id);
     }
 
+    /**
+     * 确认发布：把草稿内容正式落库为物料清单、任务分工、报名问卷与定时提醒。
+     *
+     * <p>整体在一个事务内完成，任一步失败全部回滚；成功后状态置为执行中并写入搜索索引。</p>
+     *
+     * @throws BusinessException 非待确认状态或草稿未就绪时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void publish(Long id) {
@@ -262,9 +298,19 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         evictDetailCache(id);
         eventPublisher.publish(ActivityEventType.ACTIVITY_PUBLISHED,
                 activity.getCreatorId(), id, "发布活动：" + activity.getTitle());
+        // 发布后的活动才可报名，同步写入全文搜索索引
+        activitySearchService.index(activity);
         log.info("[活动] 内容已确认发布, activityId={}", id);
     }
 
+    /**
+     * 取消活动：先截止全部问卷、取消未触发的提醒，再按需删除或保留活动记录。
+     *
+     * <p>删除模式会级联清理报名、问卷、任务、物料、提醒与站内消息；
+     * 保留模式仅把活动置为已取消。两种模式都会移除搜索索引。</p>
+     *
+     * @throws BusinessException AI 生成中或活动已取消（且未选择删除）时抛出状态冲突
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void cancel(Long id, boolean deleteRecord) {
@@ -321,10 +367,17 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
             log.info("[活动] 已取消（保留记录）, activityId={}, 级联截止问卷={}", id, questionnaires.size());
         }
         evictDetailCache(id);
+        // 取消后不可报名，移出全文搜索索引
+        activitySearchService.delete(id);
         eventPublisher.publish(ActivityEventType.ACTIVITY_CANCELLED,
                 activity.getCreatorId(), id, "取消活动：" + activity.getTitle());
     }
 
+    /**
+     * 把提醒草稿批量落库为待触发提醒。
+     *
+     * <p>逐条生成幂等键，保证重复发布时不会产生重复提醒。</p>
+     */
     @Override
     public void createReminders(Long activityId, List<ReminderDraftDTO> reminders) {
         if (reminders == null || reminders.isEmpty()) {
@@ -375,7 +428,9 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return list;
     }
 
-    /** 读取草稿 JSON */
+    /**
+     * 读取草稿 JSON，解析失败时提示重新生成。
+     */
     private ActivityDraftVO readDraft(String json) {
         try {
             return draftMapper.readValue(json, ActivityDraftVO.class);
@@ -385,11 +440,16 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         }
     }
 
-    /** 写入草稿 JSON */
+    /**
+     * 写入草稿 JSON。
+     */
     private String writeDraft(ActivityDraftVO draft) {
         return writeJson(draft);
     }
 
+    /**
+     * 通用 JSON 序列化，统一走支持时间的 draftObjectMapper。
+     */
     private String writeJson(Object value) {
         try {
             return draftMapper.writeValueAsString(value);
@@ -399,6 +459,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         }
     }
 
+    /**
+     * 获取活动详情（含物料、任务与成员姓名），带 Redis 缓存。
+     *
+     * <p>权限校验放在缓存读取之前，防止越权用户直接命中缓存绕过鉴权。</p>
+     */
     @Override
     public ActivityVO detail(Long id) {
         // 权限校验必须在缓存之前：创建人或参与成员才可访问
@@ -442,6 +507,9 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return vo;
     }
 
+    /**
+     * 分页查询当前用户创建的活动，按创建时间倒序。
+     */
     @Override
     public PageVO<ActivityVO> listMine(PageQuery query) {
         Long currentUserId = UserContext.getCurrentUserId();
@@ -458,6 +526,12 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 分页查询当前用户作为参与成员的活动（「我的参与」）。
+     *
+     * <p>成员关系存为 JSON 数组，无法用 SQL 精确匹配，因此先按创建时间倒序取出，
+     * 再在内存中判定归属并手工分页。</p>
+     */
     @Override
     public PageVO<ActivityVO> listParticipated(PageQuery query) {
         Long currentUserId = UserContext.getCurrentUserId();
@@ -481,6 +555,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return PageVO.of(records, matched.size(), page, size);
     }
 
+    /**
+     * 校验访问权限：创建人、参与成员或拥有活动管理权限者放行。
+     *
+     * @throws BusinessException 活动不存在或当前用户无访问权限时抛出
+     */
     @Override
     public void checkAccess(Long activityId) {
         Activity activity = getById(activityId);
@@ -497,6 +576,13 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         throw new BusinessException(ResultCode.FORBIDDEN, "你不是该活动的参与成员，无权访问");
     }
 
+    /**
+     * 生成活动复盘总结。
+     *
+     * <p>同步调用 Agent：权限校验依赖请求线程的登录上下文，异步线程继承不到。</p>
+     *
+     * @return 复盘文本
+     */
     @Override
     public String generateReview(Long id) {
         // 同步执行：控制器需直接返回复盘内容，且权限校验依赖请求线程的 UserContext（异步线程无法继承 ThreadLocal）
@@ -506,11 +592,19 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return review;
     }
 
+    /**
+     * 校验当前用户是否为活动创建人，等价于按活动管理权限校验。
+     */
     @Override
     public void checkOwnership(Long activityId) {
         checkManage(activityId, "activity:manage");
     }
 
+    /**
+     * 校验管理权限：活动创建人天然放行，其余用户按 RBAC 权限编码判断。
+     *
+     * @throws BusinessException 活动不存在或无管理权限时抛出
+     */
     @Override
     public void checkManage(Long activityId, String permissionCode) {
         Activity activity = getById(activityId);
@@ -525,11 +619,23 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         throw new BusinessException(ResultCode.FORBIDDEN, "你不是该活动的负责人，无权管理");
     }
 
+    /**
+     * 删除活动详情缓存，所有会改变详情内容写操作后调用。
+     */
     @Override
     public void evictDetailCache(Long activityId) {
         redisService.delete(DETAIL_CACHE_KEY + activityId);
     }
 
+    /**
+     * 确认任务分工并按负责人发送任务通知。
+     *
+     * <p>幂等由活动上的已通知标记保证：一旦通知成功，任何人再次调用都会被拒绝，
+     * 避免同一批成员收到重复通知。</p>
+     *
+     * @return 已通知的负责人数量
+     * @throws BusinessException 未发布、已通知过或没有可通知的任务时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int confirmTasks(Long id) {
@@ -608,6 +714,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         }
     }
 
+    /**
+     * 查询活动全部参与成员：创建人 + 勾选成员，按 ID 去重。
+     *
+     * <p>使用 LinkedHashSet 去重并保持顺序，站内通知按此顺序依次发送。</p>
+     */
     @Override
     public List<Long> listMemberIds(Long activityId) {
         Activity activity = getById(activityId);
@@ -623,7 +734,9 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return new ArrayList<>(memberIds);
     }
 
-    /** 解析成员ID JSON → 昵称列表 */
+    /**
+     * 解析成员 ID 的 JSON 数组为昵称列表，用于详情页展示成员姓名。
+     */
     private List<String> resolveMemberNames(String memberIdsJson) {
         List<Long> ids = parseMemberIds(memberIdsJson);
         if (ids.isEmpty()) {
@@ -634,7 +747,11 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
                 .collect(Collectors.toList());
     }
 
-    /** 解析 member_ids JSON 数组，异常时返回空列表 */
+    /**
+     * 解析 member_ids JSON 数组，异常时返回空列表。
+     *
+     * <p>数据异常不应阻断详情展示，因此这里兜底降级而非抛异常。</p>
+     */
     private List<Long> parseMemberIds(String memberIdsJson) {
         if (memberIdsJson == null || memberIdsJson.isBlank()) {
             return new ArrayList<>();
@@ -647,6 +764,9 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         }
     }
 
+    /**
+     * 状态码转中文标签，仅用于拼装错误提示，与前端展示文案保持同一套术语。
+     */
     private String activityStatusLabel(Integer s) {
         if (s == null)
             return "未知";

@@ -26,6 +26,10 @@ public class MybatisPlusConfig {
     @Value("${WORKER_ID:1}")
     private long workerId;
 
+    /**
+     * 自定义雪花 ID 生成器：用环境变量指定的 workerId 替代默认的机器地址推导，
+     * 解决同机多实例部署时主键重复的问题。
+     */
     @Bean
     public IdentifierGenerator identifierGenerator() {
         // datacenterId 固定为 1；workerId 由实例区分，避免同机多实例撞号

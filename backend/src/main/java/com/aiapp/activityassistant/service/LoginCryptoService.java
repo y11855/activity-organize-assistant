@@ -48,6 +48,8 @@ public class LoginCryptoService {
     /**
      * 优先加载配置的共享密钥：多实例集群共用一个文件，避免「公钥来自 A、请求落到 B」导致解密失败。
      * 未配置时退回原有行为（本实例随机生成），单机部署不受影响。
+     *
+     * <p>私钥支持带 PEM 头尾或纯 Base64 两种写法，加载前统一去掉头尾与空白字符。</p>
      */
     private KeyPair loadSharedKeyOrGenerate() {
         String base64 = System.getenv(KEY_BASE64_ENV);
@@ -89,14 +91,16 @@ public class LoginCryptoService {
     }
 
     /**
-     * 对外暴露的公钥（X.509 编码的 Base64，可直接交给 JSEncrypt.setPublicKey）
+     * 对外暴露的公钥（X.509 编码的 Base64，可直接交给 JSEncrypt.setPublicKey）。
      */
     public String getPublicKey() {
         return Base64.getEncoder().encodeToString(keyPair.getPublic().getEncoded());
     }
 
     /**
-     * 解密前端传来的密码密文，解密失败说明不是本实例公钥加密的（或客户端传了明文）
+     * 解密前端传来的密码密文，解密失败说明不是本实例公钥加密的（或客户端传了明文）。
+     *
+     * @throws BusinessException 密文为空或解密失败时抛出，提示用户刷新页面重试
      */
     public String decrypt(String cipherText) {
         if (StrUtil.isBlank(cipherText)) {

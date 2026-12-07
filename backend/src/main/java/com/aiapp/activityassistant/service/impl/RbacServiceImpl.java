@@ -43,7 +43,11 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：RBAC 领域的具体逻辑（角色/权限查询缓存、后台用户与角色管理）
+ * 业务实现：RBAC 领域的具体逻辑（角色/权限查询缓存、后台用户与角色管理）。
+ *
+ * <p>权限模型为「用户 → 角色 → 权限编码」，admin 角色始终视为拥有全量权限，
+ * 防止误删 role_permission 后把管理员锁死。用户维度缓存 30 分钟，授权变更时按用户主动失效。
+ * 后台写操作统一限制「不能操作自己」并保证系统至少保留一名启用中的管理员。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -70,6 +74,11 @@ public class RbacServiceImpl implements RbacService {
 
     // ==================== 权限查询 ====================
 
+    /**
+     * 查询用户角色编码，优先读缓存。
+     *
+     * <p>缓存以逗号拼接字符串存储，规避 List 反序列化的类型信息兼容问题。</p>
+     */
     @Override
     public List<String> listRoleCodes(Long userId) {
         List<String> cached = getCachedCodes(ROLES_CACHE_KEY + userId);
@@ -83,11 +92,17 @@ public class RbacServiceImpl implements RbacService {
         return codes;
     }
 
+    /**
+     * 查询用户角色名称，直接复用角色实体查询，不单独缓存。
+     */
     @Override
     public List<String> listRoleNames(Long userId) {
         return listRolesOfUser(userId).stream().map(Role::getName).toList();
     }
 
+    /**
+     * 查询用户权限编码，admin 角色直接返回全量权限。
+     */
     @Override
     public List<String> listPermissionCodes(Long userId) {
         List<String> cached = getCachedCodes(PERMS_CACHE_KEY + userId);
@@ -108,6 +123,9 @@ public class RbacServiceImpl implements RbacService {
         return codes;
     }
 
+    /**
+     * 查询用户的角色实体列表，按角色 ID 升序，保证展示顺序稳定。
+     */
     private List<Role> listRolesOfUser(Long userId) {
         List<Long> roleIds = userRoleMapper.selectList(new LambdaQueryWrapper<UserRole>()
                 .eq(UserRole::getUserId, userId))
@@ -122,6 +140,11 @@ public class RbacServiceImpl implements RbacService {
 
     // ==================== 角色管理 ====================
 
+    /**
+     * 查询全部角色，附带权限编码与使用该角色的用户数。
+     *
+     * <p>一次性取出角色、权限关联与用户关联，在内存中按角色聚合，避免逐个角色查库。</p>
+     */
     @Override
     public List<RoleVO> listRoles() {
         List<Role> roles = roleMapper.selectList(new LambdaQueryWrapper<Role>().orderByAsc(Role::getId));
@@ -154,6 +177,9 @@ public class RbacServiceImpl implements RbacService {
         }).toList();
     }
 
+    /**
+     * 查询全部权限，按权限分组与排序号排列，供角色授权页勾选。
+     */
     @Override
     public List<PermissionVO> listPermissions() {
         return permissionMapper.selectList(new LambdaQueryWrapper<Permission>()
@@ -168,6 +194,13 @@ public class RbacServiceImpl implements RbacService {
                 }).toList();
     }
 
+    /**
+     * 新建自定义角色，新建角色默认非内置。
+     *
+     * <p>编码先查重，并发场景由唯一索引兜底并转换为同样的重复提示。</p>
+     *
+     * @throws BusinessException 角色编码已存在时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createRole(RoleSaveDTO dto) {
@@ -188,6 +221,11 @@ public class RbacServiceImpl implements RbacService {
         return role.getId();
     }
 
+    /**
+     * 修改角色名称与说明，角色编码创建后不可改。
+     *
+     * @throws BusinessException 角色不存在时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateRole(Long id, RoleSaveDTO dto) {
@@ -201,6 +239,13 @@ public class RbacServiceImpl implements RbacService {
         roleMapper.updateById(role);
     }
 
+    /**
+     * 删除角色，内置角色与仍被用户使用的角色不允许删除。
+     *
+     * <p>删除前先清理角色与权限的关联，避免残留孤儿授权记录。</p>
+     *
+     * @throws BusinessException 角色不存在、为内置角色或已分配给用户时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteRole(Long id) {
@@ -221,6 +266,13 @@ public class RbacServiceImpl implements RbacService {
         roleMapper.deleteById(id);
     }
 
+    /**
+     * 全量替换角色权限：先校验权限编码有效性，再删除旧关联重建。
+     *
+     * <p>授权变化会影响所有持有该角色的用户，因此逐个失效其角色与权限缓存。</p>
+     *
+     * @throws BusinessException 角色不存在、为 admin 角色或存在无效权限编码时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void assignPermissions(Long roleId, List<String> permissionCodes) {
@@ -255,6 +307,9 @@ public class RbacServiceImpl implements RbacService {
 
     // ==================== 用户管理 ====================
 
+    /**
+     * 后台分页查询用户，支持按用户名/昵称关键词与状态过滤，并补齐角色信息。
+     */
     @Override
     public PageVO<UserAdminVO> pageUsers(PageQuery query, String keyword, Integer status) {
         String kw = keyword == null ? null : keyword.trim();
@@ -303,6 +358,11 @@ public class RbacServiceImpl implements RbacService {
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
     }
 
+    /**
+     * 后台新建用户：解密密码密文、校验密码长度与用户名唯一性，再绑定所选角色。
+     *
+     * @throws BusinessException 密码不合规、用户名已占用或角色无效时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long createUser(AdminUserCreateDTO dto) {
@@ -339,6 +399,14 @@ public class RbacServiceImpl implements RbacService {
         return user.getId();
     }
 
+    /**
+     * 全量替换用户角色，并防止把最后一名启用中的管理员降级。
+     *
+     * <p>不允许修改自己的角色，避免管理员因误操作立即失去后台入口；
+     * 变更后失效该用户的角色与权限缓存，使新权限即时生效。</p>
+     *
+     * @throws BusinessException 用户不存在、操作自己、角色无效或会移除最后一名管理员时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void assignUserRoles(Long userId, List<Long> roleIds, Long currentUserId) {
@@ -363,6 +431,11 @@ public class RbacServiceImpl implements RbacService {
         evictUserCache(userId);
     }
 
+    /**
+     * 按角色编码为用户追加角色，已拥有该角色时直接返回（幂等）。
+     *
+     * @throws BusinessException 角色编码不存在时抛出，说明初始数据未初始化
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addUserRoleByCode(Long userId, String roleCode) {
@@ -385,6 +458,11 @@ public class RbacServiceImpl implements RbacService {
         evictUserCache(userId);
     }
 
+    /**
+     * 启用或禁用账号，禁用时立即吊销该用户全部 token 强制下线。
+     *
+     * @throws BusinessException 用户不存在、操作自己、状态非法或会禁用最后一名管理员时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateUserStatus(Long userId, Integer status, Long currentUserId) {
@@ -407,6 +485,11 @@ public class RbacServiceImpl implements RbacService {
         }
     }
 
+    /**
+     * 后台重置密码：解密 RSA 密文后按 BCrypt 入库，并吊销该用户全部 token。
+     *
+     * @throws BusinessException 用户不存在或密码长度不合规时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void resetPassword(Long userId, String encryptedPassword) {
@@ -419,6 +502,11 @@ public class RbacServiceImpl implements RbacService {
         tokenService.revokeAll(userId);
     }
 
+    /**
+     * 删除用户（逻辑删除）：清理角色关联、吊销 token 并失效缓存。
+     *
+     * @throws BusinessException 用户不存在、操作自己或会删除最后一名管理员时抛出
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteUser(Long userId, Long currentUserId) {
@@ -437,7 +525,11 @@ public class RbacServiceImpl implements RbacService {
 
     // ==================== 私有方法 ====================
 
-    /** 读取缓存的编码列表（逗号拼接字符串）；未命中返回 null */
+    /**
+     * 读取缓存的编码列表（逗号拼接字符串）；未命中返回 null。
+     *
+     * <p>读到历史遗留的错误格式缓存时直接清除并当未命中处理，不抛异常中断鉴权。</p>
+     */
     private List<String> getCachedCodes(String key) {
         Object cached;
         try {
@@ -453,12 +545,17 @@ public class RbacServiceImpl implements RbacService {
         return null;
     }
 
-    /** 用户授权信息变更后，删除其角色/权限码缓存 */
+    /**
+     * 用户授权信息变更后，删除其角色/权限码缓存。
+     */
     private void evictUserCache(Long userId) {
         redisService.delete(ROLES_CACHE_KEY + userId);
         redisService.delete(PERMS_CACHE_KEY + userId);
     }
 
+    /**
+     * 按 ID 获取用户，不存在时抛出业务异常。
+     */
     private User requireUser(Long userId) {
         User user = userMapper.selectById(userId);
         if (user == null) {
@@ -467,6 +564,9 @@ public class RbacServiceImpl implements RbacService {
         return user;
     }
 
+    /**
+     * 校验角色 ID 列表有效且非空，返回对应角色实体。
+     */
     private List<Role> validateRoleIds(List<Long> roleIds) {
         List<Long> ids = roleIds == null ? Collections.emptyList()
                 : roleIds.stream().filter(Objects::nonNull).distinct().toList();
@@ -480,6 +580,9 @@ public class RbacServiceImpl implements RbacService {
         return roles;
     }
 
+    /**
+     * 兜底校验：除被操作账号外，系统必须还存在其他启用中的管理员。
+     */
     private void ensureNotLastAdmin(Long excludeUserId) {
         List<Long> otherAdmins = roleMapper.selectOtherEnabledAdminIds(excludeUserId);
         if (otherAdmins == null || otherAdmins.isEmpty()) {
@@ -487,6 +590,9 @@ public class RbacServiceImpl implements RbacService {
         }
     }
 
+    /**
+     * 校验明文密码长度在 6 至 20 位之间。
+     */
     private void validatePassword(String rawPassword) {
         if (rawPassword == null || rawPassword.length() < 6 || rawPassword.length() > 20) {
             throw new BusinessException(ResultCode.PARAM_ERROR, "密码长度需为 6-20 位");

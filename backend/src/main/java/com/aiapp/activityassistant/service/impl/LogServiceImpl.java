@@ -42,6 +42,11 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
 
     private final ActivityMapper activityMapper;
 
+    /**
+     * 异步写入日志，异常在方法内吞掉。
+     *
+     * <p>由日志切面调用，必须保证主流程不被写日志的失败影响。</p>
+     */
     @Override
     @Async
     public void saveAsync(SysLog sysLog) {
@@ -53,6 +58,9 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
         }
     }
 
+    /**
+     * 分页查询日志，支持类型、模块、时间范围与关键词过滤。
+     */
     @Override
     public PageVO<SysLogVO> page(LogQuery query) {
         // 条件按需拼接：logType/module 走等值，keyword 覆盖用户名、路径与操作名
@@ -73,17 +81,28 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
         return PageVO.of(records, result.getTotal(), result.getCurrent(), result.getSize());
     }
 
+    /**
+     * 概览统计，聚合逻辑全部下推到 SQL，无数据时返回空对象而非 null。
+     */
     @Override
     public LogOverviewVO overview() {
         LogOverviewVO overview = baseMapper.selectOverview();
         return overview == null ? new LogOverviewVO() : overview;
     }
 
+    /**
+     * 查询已产生日志的业务模块，作为后台筛选项下拉。
+     */
     @Override
     public List<String> modules() {
         return baseMapper.selectModules();
     }
 
+    /**
+     * 行为分析：热门活动 Top10 与 0-23 点活跃度分布。
+     *
+     * <p>统计天数收敛到 1 至 90 天；没有日志的小时补 0，保证前端折线图连续。</p>
+     */
     @Override
     public LogBehaviorVO behavior(int days) {
         // 参数边界收敛：至少 1 天，最多 90 天
@@ -110,6 +129,11 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
         return vo;
     }
 
+    /**
+     * 相关推荐：统计近 30 天内同时浏览过目标活动的用户还看过哪些活动。
+     *
+     * @throws BusinessException 目标活动不存在时抛出
+     */
     @Override
     public LogRecommendationVO recommend(Long activityId) {
         Activity activity = activityMapper.selectById(activityId);
@@ -126,12 +150,17 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
         return vo;
     }
 
+    /**
+     * 清空全部日志，用于后台一键清理。
+     */
     @Override
     public void clear() {
         baseMapper.purgeAll();
     }
 
-    /** 实体转 VO：耗时降为 Integer，避免全局 Long→String 序列化影响前端排序展示 */
+    /**
+     * 实体转 VO：耗时降为 Integer，避免全局 Long→String 序列化影响前端排序展示。
+     */
     private SysLogVO toVO(SysLog log) {
         SysLogVO vo = new SysLogVO();
         vo.setId(log.getId());

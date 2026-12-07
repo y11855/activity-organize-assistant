@@ -16,7 +16,10 @@ import org.springframework.stereotype.Service;
 import java.util.Objects;
 
 /**
- * 业务实现：认证领域（登录签发 token、注册、登出、当前用户信息）
+ * 业务实现：认证领域（登录签发 token、注册、登出、当前用户信息）。
+ *
+ * <p>密码在传输过程中始终是 RSA 密文，本类负责解密后再用 BCrypt 校验与入库；
+ * 登录成功后签发 Redis token，密码变更或账号被禁用时统一吊销该用户的全部 token。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -33,7 +36,9 @@ public class AuthService {
     private final EmailCodeService emailCodeService;
 
     /**
-     * 密码登录：先校验图形验证码 → 解密前端传来的密码密文 → 校验用户名密码 → 签发 token
+     * 密码登录：先校验图形验证码 → 解密前端传来的密码密文 → 校验用户名密码 → 签发 token。
+     *
+     * <p>账号被禁用时直接拒绝，避免已禁用账号通过密码登录绕过后台封禁。</p>
      */
     public LoginVO login(LoginDTO dto) {
         captchaService.verifyImageCaptcha(dto.getCaptchaKey(), dto.getCaptchaCode());
@@ -193,13 +198,18 @@ public class AuthService {
     }
 
     /**
-     * 签发 token 并组装登录响应
+     * 签发 token 并组装登录响应。
      */
     private LoginVO issueToken(User user) {
         String token = tokenService.issue(user.getId());
         return buildLoginVO(user, token);
     }
 
+    /**
+     * 组装登录响应：附带角色编码、角色名称与权限编码，前端据此控制菜单与按钮。
+     *
+     * @param token 为 null 时表示不是登录动作（如查询当前用户），响应中不带 token
+     */
     private LoginVO buildLoginVO(User user, String token) {
         LoginVO vo = new LoginVO();
         vo.setToken(token);
@@ -214,21 +224,23 @@ public class AuthService {
     }
 
     /**
-     * 登出：吊销当前 token
+     * 登出：吊销当前 token。
      */
     public void logout(String token) {
         tokenService.revoke(token);
     }
 
     /**
-     * 解析 token → 用户 ID；无效或过期返回 null
+     * 解析 token → 用户 ID；无效或过期返回 null。
      */
     public Long resolveUserId(String token) {
         return tokenService.resolveUserId(token);
     }
 
     /**
-     * 获取当前登录用户信息
+     * 获取当前登录用户信息。
+     *
+     * @throws BusinessException 用户不存在或已被删除时抛出未授权异常
      */
     public LoginVO currentUser(Long userId) {
         User user = userService.getById(userId);

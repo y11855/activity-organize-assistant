@@ -95,6 +95,7 @@ const isLogTab = computed(() => activeTab.value !== 'behavior' && activeTab.valu
 const currentLogType = computed<LogType | ''>(() =>
   isLogTab.value ? (activeTab.value as LogType | '') : ''
 )
+/** 概览统计：接口总量、今日调用、异常、慢请求、登录失败与在线人数 */
 const overview = ref<LogOverviewVO>({
   totalCalls: 0,
   todayCalls: 0,
@@ -103,7 +104,9 @@ const overview = ref<LogOverviewVO>({
   loginFailCount: 0,
   onlineUsers: 0
 })
+// 模块下拉选项，由后端日志中已出现的模块名聚合而来
 const modules = ref<string[]>([])
+// 当前页日志与分页状态
 const list = ref<SysLogVO[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -160,10 +163,12 @@ const stats = computed(() => [
   { label: '当前在线用户', value: overview.value.onlineUsers, icon: 'User', tone: 'cyan' }
 ])
 
+/** 加载概览统计卡片数据 */
 async function loadOverview() {
   overview.value = await getLogOverview()
 }
 
+/** 加载模块筛选项 */
 async function loadModules() {
   modules.value = await listLogModules()
 }
@@ -212,6 +217,7 @@ function onSearch() {
   loadList()
 }
 
+/** 清空筛选条件并回到第一页重新查询 */
 function onReset() {
   keyword.value = ''
   moduleFilter.value = ''
@@ -420,6 +426,7 @@ onUnmounted(() => {
 <template>
   <el-card>
     <template #header>
+      <!-- 页头：标题说明与刷新、清空日志操作 -->
       <div class="log__header">
         <div class="log__heading">
           <span class="log__title">日志中心</span>
@@ -568,6 +575,7 @@ onUnmounted(() => {
       </template>
     </el-table>
 
+    <!-- 分页：仅日志列表 Tab 且存在数据时显示 -->
     <div v-if="isLogTab && total > 0" class="list-pagination">
       <el-pagination
         v-model:current-page="page"
@@ -642,12 +650,7 @@ onUnmounted(() => {
 </template>
 
 <style scoped lang="scss">
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
+/* 页头与整体容器 */
 .log {
   &__header {
     display: flex;
@@ -679,6 +682,7 @@ onUnmounted(() => {
     align-items: center;
   }
 
+  /* 概览统计卡栅格 */
   &__stats {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -753,6 +757,7 @@ onUnmounted(() => {
     white-space: nowrap;
   }
 
+  /* 功能说明条 */
   &__intro {
     margin-top: 16px;
     padding: 14px 16px;
@@ -773,6 +778,7 @@ onUnmounted(() => {
     color: #303133;
   }
 
+  /* 日志类型 Tab */
   &__tabs {
     margin: 16px 0 12px;
 
@@ -783,6 +789,7 @@ onUnmounted(() => {
     }
   }
 
+  /* 筛选栏 */
   &__filters {
     display: flex;
     flex-wrap: wrap;
@@ -815,6 +822,7 @@ onUnmounted(() => {
     color: #c45656;
   }
 
+  /* 行为分析工具栏 */
   &__analysis-toolbar {
     display: flex;
     align-items: center;
@@ -822,12 +830,14 @@ onUnmounted(() => {
     margin-bottom: 12px;
   }
 
+  /* 分析图表双列布局 */
   &__charts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 
+  /* 分析面板与推荐面板 */
   &__panel {
     padding: 16px;
     border: 1px solid #ebeef5;
@@ -867,6 +877,7 @@ onUnmounted(() => {
     color: #606266;
   }
 
+  /* 行展开明细：请求参数、响应内容与异常信息三列 */
   &__detail {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -907,18 +918,21 @@ onUnmounted(() => {
   }
 }
 
+/* 响应式断点：统计卡与图表随屏宽逐级降列 */
 @media (max-width: 1400px) {
   .log__stats {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
+/* 中等屏宽：图表改为单列 */
 @media (max-width: 1200px) {
   .log__charts {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
+/* 窄屏：统计卡两列，行展开明细改为单列 */
 @media (max-width: 900px) {
   .log__stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

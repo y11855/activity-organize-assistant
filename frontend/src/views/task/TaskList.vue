@@ -6,14 +6,17 @@ import { listMyTasks, completeTask } from '@/api/task'
 import type { MyTaskVO } from '@/types'
 import { debounce, formatDate } from '@/utils'
 
+/** 列表分页状态：当前页数据、页码、每页条数与总记录数 */
 const list = ref<MyTaskVO[]>([])
 const page = ref(1)
 const size = ref(10)
 const total = ref(0)
 const loading = ref(false)
+/** 状态筛选（空字符串表示全部）与截止时间排序方向 */
 const statusFilter = ref<number | ''>('')
 const sortOrder = ref<'asc' | 'desc'>('asc')
 
+/** 任务状态文案与标签颜色映射 */
 const statusMap: Record<number, string> = { 0: '待开始', 1: '进行中', 2: '已完成', 3: '已逾期' }
 const statusType: Record<number, 'info' | 'primary' | 'success' | 'danger'> = {
   0: 'info',
@@ -22,6 +25,7 @@ const statusType: Record<number, 'info' | 'primary' | 'success' | 'danger'> = {
   3: 'danger'
 }
 
+/** 前端按截止时间排序：无截止时间的任务始终排在最后，其余按所选方向排列 */
 const sortedList = computed(() => {
   const arr = [...list.value]
   arr.sort((a, b) => {
@@ -34,6 +38,7 @@ const sortedList = computed(() => {
   return arr
 })
 
+/** 按当前状态筛选分页加载我的任务，并同步总数 */
 async function loadList() {
   loading.value = true
   try {
@@ -46,11 +51,13 @@ async function loadList() {
   }
 }
 
+/** 切换状态筛选：回到第一页后重新加载 */
 function onStatusChange() {
   page.value = 1
   loadList()
 }
 
+/** 标记任务完成：二次确认后调用接口并刷新列表 */
 async function doComplete(row: MyTaskVO) {
   try {
     await ElMessageBox.confirm(`确定将任务「${row.title}」标记为已完成吗？`, '提示', { type: 'info' })
@@ -62,14 +69,17 @@ async function doComplete(row: MyTaskVO) {
   loadList()
 }
 
+/** 标记完成入口，防抖 300ms 避免重复提交 */
 const onComplete = debounce(doComplete, 300)
 
+/** 首次挂载时加载任务列表 */
 onMounted(loadList)
 </script>
 
 <template>
   <el-card>
     <template #header>
+      <!-- 顶部标题栏：说明文字与筛选、排序、刷新工具 -->
       <div class="task__header">
         <span>我的分工（仅显示分配给我的任务）</span>
         <div class="task__toolbar">
@@ -95,6 +105,7 @@ onMounted(loadList)
       </div>
     </template>
 
+    <!-- 任务表格：展示任务内容、所属活动、截止时间与状态，已完成任务禁用完成按钮 -->
     <el-table :data="sortedList" v-loading="loading" border>
       <el-table-column label="任务内容" min-width="220">
         <template #default="{ row }">
@@ -130,6 +141,7 @@ onMounted(loadList)
       </template>
     </el-table>
 
+    <!-- 分页区：切换页码或每页条数后重新加载列表 -->
     <div v-if="total > 0" class="list-pagination">
       <el-pagination
         v-model:current-page="page"
@@ -144,12 +156,7 @@ onMounted(loadList)
 </template>
 
 <style scoped lang="scss">
-.list-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
+/* 任务页布局：标题栏、筛选工具与单元格文本样式 */
 .task {
   &__header {
     display: flex;

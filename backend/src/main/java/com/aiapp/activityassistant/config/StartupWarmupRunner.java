@@ -31,6 +31,11 @@ public class StartupWarmupRunner implements ApplicationRunner {
     private final DashboardService dashboardService;
     private final ActivityMapper activityMapper;
 
+    /**
+     * 启动完成后串行预热：先刷启用用户的 RBAC 角色/权限缓存，再逐个大屏归属人构建概览基线。
+     *
+     * <p>全部异常内部消化，预热失败不阻断启动，首次访问时会按需回源加载。</p>
+     */
     @Override
     public void run(ApplicationArguments args) {
         long start = System.currentTimeMillis();

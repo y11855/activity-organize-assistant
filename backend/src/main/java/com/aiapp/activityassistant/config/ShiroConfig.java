@@ -42,6 +42,9 @@ public class ShiroConfig {
         return realm;
     }
 
+    /**
+     * 安全管理器：注册 Realm 并彻底关闭 Session 存储，保证服务保持无状态可水平扩展。
+     */
     @Bean
     public DefaultWebSecurityManager securityManager(UserRealm userRealm) {
         DefaultWebSecurityManager securityManager = new DefaultWebSecurityManager();
@@ -57,6 +60,11 @@ public class ShiroConfig {
         return securityManager;
     }
 
+    /**
+     * 过滤器链：维护免登录白名单，其余路径统一走 bearer 认证。
+     *
+     * <p>用 LinkedHashMap 保证注册顺序，具体路径必须排在通配规则之前，否则白名单会被覆盖。</p>
+     */
     @Bean
     public ShiroFilterFactoryBean shiroFilterFactoryBean(DefaultWebSecurityManager securityManager) {
         ShiroFilterFactoryBean factory = new ShiroFilterFactoryBean();

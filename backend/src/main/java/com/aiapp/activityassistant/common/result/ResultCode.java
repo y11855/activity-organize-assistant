@@ -17,6 +17,8 @@ import org.springframework.http.HttpStatus;
  * </ul>
  *
  * <p>HTTP 状态码与业务码的映射只在本枚举内定义，业务代码不得自行指定状态码。
+ *
+ * <p>业务码全局唯一，新增时按所属模块区段取号，避免与已有码冲突导致前端按 code 分支判断出错。
  */
 @Getter
 @AllArgsConstructor

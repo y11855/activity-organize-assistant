@@ -29,11 +29,19 @@ public class LogResponseAdvice implements ResponseBodyAdvice<Object> {
 
     private final ObjectMapper objectMapper;
 
+    /**
+     * 对所有控制器的返回值生效，是否采集在 {@link #beforeBodyWrite} 内按响应体类型判断。
+     */
     @Override
     public boolean supports(MethodParameter returnType, Class converterType) {
         return true;
     }
 
+    /**
+     * 序列化前把响应体截断后写入请求属性，供日志拦截器读取。
+     *
+     * <p>返回值原样透传，不做任何改写；序列化异常直接忽略，保证响应不受采集逻辑影响。</p>
+     */
     @Override
     public Object beforeBodyWrite(Object body, MethodParameter returnType, MediaType selectedContentType,
             Class selectedConverterType, ServerHttpRequest request, ServerHttpResponse response) {

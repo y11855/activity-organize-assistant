@@ -32,6 +32,9 @@ import java.util.stream.Collectors;
 
 /**
  * 业务实现：数据大屏领域的具体逻辑（Redis 缓存与实时动态聚合），所有查询都以传入 userId 为归属人，不返回他人数据。
+ *
+ * <p>概览走缓存（TTL 与前端轮询间隔对齐），实时动态存 Redis List 并截断长度，
+ * 保证大屏在高频轮询下依然只有一次数据库回源。</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -53,6 +56,9 @@ public class DashboardServiceImpl implements DashboardService {
     private final MessageMapper messageMapper;
     private final RedisService redisService;
 
+    /**
+     * 大屏概览，优先命中 Redis 缓存，未命中时构建并回填。
+     */
     @Override
     public DashboardOverviewVO overview(Long userId) {
         Object cached = redisService.get(CACHE_KEY + userId);
@@ -64,6 +70,11 @@ public class DashboardServiceImpl implements DashboardService {
         return vo;
     }
 
+    /**
+     * 追加一条实时动态到用户维度的 Redis List，并失效该用户的概览缓存。
+     *
+     * <p>List 只保留最近若干条，避免长期运行后无限增长。</p>
+     */
     @Override
     public void recordEvent(Long ownerId, String type, String content) {
         Map<String, String> item = new HashMap<>();
@@ -74,6 +85,11 @@ public class DashboardServiceImpl implements DashboardService {
         redisService.delete(CACHE_KEY + ownerId);
     }
 
+    /**
+     * 构建大屏概览：活动状态分布、报名总量与趋势、任务完成率、待办/提醒/未读数与实时动态。
+     *
+     * <p>多次查询后统一在内存聚合，避免按状态逐条查库导致 N+1。</p>
+     */
     private DashboardOverviewVO build(Long userId) {
         // 1. 我创建的活动：一次查询后内存统计，避免逐状态查库
         List<Activity> activities = activityMapper.selectList(new LambdaQueryWrapper<Activity>()
@@ -129,7 +145,9 @@ public class DashboardServiceImpl implements DashboardService {
         return vo;
     }
 
-    /** 近 7 天报名趋势，缺失日期补 0 */
+    /**
+     * 近 7 天报名趋势，缺失日期补 0。
+     */
     private List<TrendItem> buildTrend(List<QuestionnaireResponse> responses) {
         Map<LocalDate, Long> byDay = responses.stream()
                 .filter(r -> r.getSubmitTime() != null)
@@ -143,6 +161,9 @@ public class DashboardServiceImpl implements DashboardService {
         return trend;
     }
 
+    /**
+     * 读取 Redis List 中的实时动态，并转换为前端可直接渲染的条目。
+     */
     private List<EventItem> readFeed(Long userId) {
         return redisService.range(FEED_KEY + userId, 0, FEED_SIZE - 1).stream()
                 .filter(Map.class::isInstance)

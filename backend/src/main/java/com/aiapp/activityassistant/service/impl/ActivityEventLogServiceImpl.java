@@ -24,7 +24,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 业务实现：活动事件日志领域的具体逻辑（权限校验、记录增删与 VO 组装）
+ * 业务实现：活动事件日志领域的具体逻辑（权限校验、记录增删与 VO 组装）。
  */
 @Service
 @RequiredArgsConstructor
@@ -34,6 +34,11 @@ public class ActivityEventLogServiceImpl implements ActivityEventLogService {
     private final ActivityService activityService;
     private final UserService userService;
 
+    /**
+     * 记录一条活动事件。
+     *
+     * <p>需要活动管理权限；未传入发生时间时按服务器当前时间补齐，记录人取登录上下文。</p>
+     */
     @Override
     public Long add(Long activityId, ActivityEventLogSaveDTO dto) {
         activityService.checkManage(activityId, "activity:manage");
@@ -48,6 +53,9 @@ public class ActivityEventLogServiceImpl implements ActivityEventLogService {
         return log.getId();
     }
 
+    /**
+     * 查询活动事件列表：参与成员可查看，按发生时间倒序，可按事件类型过滤。
+     */
     @Override
     public List<ActivityEventLogVO> listByActivity(Long activityId, Integer eventType) {
         // 事件记录属于活动详情的一部分，参与成员可查看
@@ -78,6 +86,11 @@ public class ActivityEventLogServiceImpl implements ActivityEventLogService {
         }).collect(Collectors.toList());
     }
 
+    /**
+     * 删除一条活动事件。
+     *
+     * <p>同时校验权限与归属，防止通过伪造活动 ID 删除其他活动的事件。</p>
+     */
     @Override
     public void delete(Long activityId, Long id) {
         activityService.checkManage(activityId, "activity:manage");

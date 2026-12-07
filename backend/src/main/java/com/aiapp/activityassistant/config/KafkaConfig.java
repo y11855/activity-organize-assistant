@@ -14,6 +14,9 @@ import org.springframework.kafka.config.TopicBuilder;
 @Configuration
 public class KafkaConfig {
 
+    /**
+     * 活动事件主题：分区数与消费端逻辑一致，单副本仅适用于单机开发，生产需提高副本数。
+     */
     @Bean
     public NewTopic activityEventsTopic() {
         return TopicBuilder.name(ActivityEventPublisher.TOPIC)

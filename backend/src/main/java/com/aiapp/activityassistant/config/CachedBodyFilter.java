@@ -35,6 +35,11 @@ public class CachedBodyFilter extends OncePerRequestFilter {
     /** 日志采集只保留前 8KB 请求体，避免大报文长期占用内存 */
     private static final int MAX_CACHED_BODY_LENGTH = 8192;
 
+    /**
+     * 提前读出 JSON 请求体，计算摘要并缓存原文，再把可重复读的包装请求交给后续链路。
+     *
+     * <p>非 JSON 请求（文件上传、表单）直接放行，既避免大报文占内存，也不影响原有读取逻辑。</p>
+     */
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {

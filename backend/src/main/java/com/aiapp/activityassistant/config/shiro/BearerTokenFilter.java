@@ -30,18 +30,21 @@ public class BearerTokenFilter extends AuthenticatingFilter {
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String BEARER_PREFIX = "Bearer ";
 
+    /** 从请求头解析 Bearer token 并封装为 Shiro 认证凭证 */
     @Override
     protected AuthenticationToken createToken(ServletRequest request, ServletResponse response) {
         String token = extractToken((HttpServletRequest) request);
         return token == null ? null : new BearerAuthenticationToken(token);
     }
 
+    /** 恒返回 false，确保每个请求都进入 {@link #onAccessDenied} 重新认证 */
     @Override
     protected boolean isAccessAllowed(ServletRequest request, ServletResponse response, Object mappedValue) {
         // 一律走 onAccessDenied → executeLogin，保证每次请求都用 token 重新认证
         return false;
     }
 
+    /** 缺少 token 直接返回 401；否则交给 Shiro 执行认证 */
     @Override
     protected boolean onAccessDenied(ServletRequest request, ServletResponse response) throws Exception {
         if (extractToken((HttpServletRequest) request) == null) {
@@ -51,6 +54,11 @@ public class BearerTokenFilter extends AuthenticatingFilter {
         return executeLogin(request, response);
     }
 
+    /**
+     * 认证成功：把用户身份、角色、权限写入 {@link UserContext}，供后续拦截器与业务使用。
+     *
+     * <p>此处只写 ThreadLocal，不创建 Shiro Session；清理由 {@link #doFilterInternal} 的 finally 负责。</p>
+     */
     @Override
     protected boolean onLoginSuccess(AuthenticationToken token, Subject subject,
             ServletRequest request, ServletResponse response) {
@@ -64,6 +72,11 @@ public class BearerTokenFilter extends AuthenticatingFilter {
         return true;
     }
 
+    /**
+     * 认证失败：以统一响应结构写出 401，不再继续过滤器链。
+     *
+     * <p>这里手工序列化而非抛异常，是因为过滤器阶段还没有进入 Spring MVC 的异常处理链路。</p>
+     */
     @Override
     protected boolean onLoginFailure(AuthenticationToken token, AuthenticationException e,
             ServletRequest request, ServletResponse response) {
@@ -76,6 +89,7 @@ public class BearerTokenFilter extends AuthenticatingFilter {
         return false;
     }
 
+    /** 在 finally 中清理 ThreadLocal，线程被复用时不会残留上一个用户身份 */
     @Override
     public void doFilterInternal(ServletRequest request, ServletResponse response, FilterChain chain)
             throws ServletException, IOException {
@@ -86,6 +100,7 @@ public class BearerTokenFilter extends AuthenticatingFilter {
         }
     }
 
+    /** 解析 {@code Authorization: Bearer <token>}，格式不符或无头时返回 null */
     private String extractToken(HttpServletRequest request) {
         String authorization = request.getHeader("Authorization");
         if (authorization != null && authorization.startsWith(BEARER_PREFIX)) {
@@ -94,6 +109,7 @@ public class BearerTokenFilter extends AuthenticatingFilter {
         return null;
     }
 
+    /** 输出统一失败响应体，状态码固定 401 */
     private void writeUnauthorized(ServletResponse response, String message) throws IOException {
         HttpServletResponse resp = (HttpServletResponse) response;
         resp.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

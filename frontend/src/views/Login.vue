@@ -17,6 +17,7 @@ const loading = ref(false)
 
 // 密码登录表单
 const pwdForm = ref({ username: '', password: '', captchaCode: '' })
+// 图形验证码标识与图片：key 随表单提交给后端做一次性校验
 const captchaKey = ref('')
 const captchaImg = ref('')
 
@@ -49,7 +50,7 @@ const createCountdown = (total = 60) => {
 
 const { seconds: countdown, start: startCodeCountdown, stop: stopCodeCountdown } = createCountdown()
 
-// 加载图形验证码
+// 加载图形验证码：key 与图片由后端同时下发，点击图片可刷新
 const loadCaptcha = async () => {
   try {
     const res = await getCaptcha()
@@ -60,7 +61,7 @@ const loadCaptcha = async () => {
   }
 }
 
-// 发送邮箱验证码：点击即置灰倒计时，防止重复点击/重复发送
+/** 发送邮箱验证码：点击即置灰倒计时，防止重复点击或重复发送 */
 const onSendCode = async () => {
   if (codeSending.value || countdown.value > 0) return
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(codeForm.value.email)) {
@@ -80,7 +81,7 @@ const onSendCode = async () => {
   }
 }
 
-// 密码登录
+/** 密码登录：前端 RSA 加密密码后提交，失败时刷新图形验证码 */
 const onPwdLogin = debounce(async () => {
   if (!pwdForm.value.username || !pwdForm.value.password || !pwdForm.value.captchaCode) {
     ElMessage.warning('请输入用户名、密码和验证码')
@@ -113,7 +114,7 @@ const onPwdLogin = debounce(async () => {
   }
 }, 500)
 
-// 邮箱验证码登录
+/** 邮箱验证码登录：验证码由后端校验，成功后写入登录态并跳转首页 */
 const onCodeLogin = debounce(async () => {
   if (!codeForm.value.email || !codeForm.value.code) {
     ElMessage.warning('请输入邮箱和验证码')
@@ -140,13 +141,14 @@ const resetCodeSending = ref(false)
 const { seconds: resetCountdown, start: startResetCountdown, stop: stopResetCountdown } = createCountdown()
 const resetForm = ref({ email: '', code: '', password: '', confirmPassword: '' })
 
+/** 打开忘记密码弹窗，同时清空上次输入与倒计时 */
 function openResetDialog() {
   resetForm.value = { email: '', code: '', password: '', confirmPassword: '' }
   stopResetCountdown()
   resetVisible.value = true
 }
 
-// 发送重置密码验证码：同样点击即置灰倒计时
+/** 发送重置密码验证码：同样点击即置灰倒计时，发送失败立即恢复按钮 */
 const onSendResetCode = async () => {
   if (resetCodeSending.value || resetCountdown.value > 0) return
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resetForm.value.email)) {
@@ -165,6 +167,7 @@ const onSendResetCode = async () => {
   }
 }
 
+/** 提交重置密码：校验密码长度与二次确认，密码加密后随验证码一起提交 */
 const onResetPassword = debounce(async () => {
   if (!resetForm.value.email || !resetForm.value.code) {
     ElMessage.warning('请输入邮箱和验证码')
@@ -205,11 +208,13 @@ const onResetPassword = debounce(async () => {
   }
 }, 500)
 
+// 进入页面即加载图形验证码
 onMounted(loadCaptcha)
 </script>
 
 <template>
   <div class="login">
+    <!-- 登录面板：标题、登录方式切换与两种登录表单 -->
     <div class="login__panel">
       <h1 class="login__title">活动管家</h1>
       <p class="login__subtitle">社团活动组织与协作</p>
@@ -263,6 +268,7 @@ onMounted(loadCaptcha)
         <div class="login__tip">首次使用请先用密码登录，并在右上角头像菜单中绑定邮箱</div>
       </el-form>
 
+      <!-- 底部辅助入口：忘记密码与注册 -->
       <div class="login__extra">
         <el-button link type="primary" @click="openResetDialog">忘记密码？</el-button>
         <el-button link type="primary" @click="router.push('/register')">没有账号？注册</el-button>
@@ -306,6 +312,7 @@ onMounted(loadCaptcha)
 </template>
 
 <style scoped lang="scss">
+/* 登录页容器：整屏居中，浅灰底色 */
 .login {
   height: 100vh;
   display: flex;
@@ -384,6 +391,7 @@ onMounted(loadCaptcha)
   }
 }
 
+/* 忘记密码弹窗内的说明文字 */
 .reset {
   &__tip {
     margin: 0 0 16px;
