@@ -17,6 +17,7 @@
 | 任务分工派发到人 | AI 规划任务并派发到指定负责人 |
 | 活动前定时提醒 | 可配置触发时间的提醒，**支持取消**，避免打扰 |
 | 活动后复盘总结 | AI 生成亮点/问题/改进建议 |
+| 跨模块全局搜索 | 顶栏一次检索活动、报名问卷、任务与提醒，结果按权限过滤并高亮关键词 |
 
 ## 技术栈
 
@@ -25,6 +26,7 @@
 - **AI Agent**: 规划(Planner) → 执行(ToolDispatcher) → 交付(Deliverer) 三段编排
 - **工具调用**: Calendar / Form / Message 三类工具，统一调度
 - **定时任务**: Spring Scheduling 每分钟扫描到期提醒
+- **搜索**: Elasticsearch 活动全文检索（不可用时回退 MySQL），加 MySQL 跨模块关键词检索
 
 ## 工程化要点
 
@@ -33,6 +35,7 @@
 | **工具调用幂等** | [ToolDispatcher](backend/src/main/java/com/aiapp/activityassistant/tool/ToolDispatcher.java) 基于 `toolName + params` 生成 SHA-256 幂等键，命中成功记录直接返回缓存结果 |
 | **失败重试** | 同一调度器内按 `retry-count` 重试，全部失败后落库 `tool_call_log` |
 | **权限控制** | [ActivityService.checkOwnership](backend/src/main/java/com/aiapp/activityassistant/service/impl/ActivityServiceImpl.java) 校验 `creatorId == 当前用户`，只能操作自己的活动 |
+| **全局搜索** | [GlobalSearchServiceImpl](backend/src/main/java/com/aiapp/activityassistant/service/impl/GlobalSearchServiceImpl.java) 按模块权限与数据归属过滤，活动/问卷/任务/提醒一次检索 |
 | **提醒可取消** | [ReminderService.cancel](backend/src/main/java/com/aiapp/activityassistant/service/impl/ReminderServiceImpl.java) 将状态置为已取消，调度器只扫描 `status=0` 的记录 |
 
 ## 目录结构
