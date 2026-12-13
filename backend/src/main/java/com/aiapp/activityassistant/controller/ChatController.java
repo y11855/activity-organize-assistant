@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Spring Web 控制器：活动群聊，历史记录与媒体上传走 REST，实时消息走 WebSocket 广播。
@@ -91,5 +92,20 @@ public class ChatController {
             @RequestParam("kind") String kind,
             @RequestParam("file") MultipartFile file) {
         return Result.success(chatService.uploadMedia(id, kind, file));
+    }
+
+    /**
+     * 获取 WebSocket 握手票据。
+     *
+     * 前端先调用本接口拿到一次性票据，再用 {@code ws://host/api/ws/chat?ticket=xxx} 建立连接，
+     * 避免把登录令牌放进连接 URL 被代理访问日志记录；票据 60 秒内有效且只能使用一次。
+     *
+     * @param id 活动主键
+     * @return 仅含 {@code ticket} 一项的映射
+     */
+    @Operation(summary = "获取聊天 WebSocket 握手票据（一次性，60 秒有效）")
+    @PostMapping("/{id}/chat/ws-ticket")
+    public Result<Map<String, String>> wsTicket(@PathVariable Long id) {
+        return Result.success(Map.of("ticket", chatService.createWsTicket(id)));
     }
 }

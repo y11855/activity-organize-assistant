@@ -24,8 +24,12 @@ const onRegister = debounce(async () => {
     ElMessage.warning('用户名需为 4-20 位字母、数字或下划线')
     return
   }
-  if (form.value.password.length < 6 || form.value.password.length > 20) {
-    ElMessage.warning('密码长度需为 6-20 位')
+  if (form.value.password.length < 8 || form.value.password.length > 20) {
+    ElMessage.warning('密码长度需为 8-20 位')
+    return
+  }
+  if (!/[A-Za-z]/.test(form.value.password) || !/\d/.test(form.value.password)) {
+    ElMessage.warning('密码需同时包含字母和数字')
     return
   }
   if (form.value.password !== form.value.confirmPassword) {
@@ -80,7 +84,7 @@ const onRegister = debounce(async () => {
           <el-input v-model="form.nickname" placeholder="选填，默认与用户名相同" />
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="form.password" type="password" placeholder="6-20 位" show-password />
+          <el-input v-model="form.password" type="password" placeholder="8-20 位，含字母和数字" show-password />
         </el-form-item>
         <el-form-item label="确认密码">
           <el-input

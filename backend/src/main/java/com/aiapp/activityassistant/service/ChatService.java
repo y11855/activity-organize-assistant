@@ -43,4 +43,12 @@ public interface ChatService {
      * @return 上传结果，含访问地址与文件大小
      */
     FileUploadVO uploadMedia(Long activityId, String kind, MultipartFile file);
+
+    /**
+     * 签发 WebSocket 握手票据。
+     *
+     * 票据一次性、短有效期，绑定当前用户与活动，供前端建立长连接时使用，
+     * 避免把登录令牌放进连接 URL 被代理日志记录。
+     */
+    String createWsTicket(Long activityId);
 }

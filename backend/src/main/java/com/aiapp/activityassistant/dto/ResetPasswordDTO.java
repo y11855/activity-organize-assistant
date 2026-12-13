@@ -11,7 +11,7 @@ import lombok.Data;
 @Schema(description = "重置密码")
 public class ResetPasswordDTO {
 
-    @Schema(description = "新密码（前端 RSA 加密后的密文，明文 6-20 位）")
+    @Schema(description = "新密码（前端 RSA 加密后的密文，明文 8-20 位且含字母和数字）")
     @NotBlank(message = "新密码不能为空")
     private String password;
 }

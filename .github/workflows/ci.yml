@@ -1,5 +1,10 @@
 name: CI
 
+# 最小权限原则：流水线只读取仓库内容，避免第三方 Action 获得可写令牌
+# （进一步加固可把 actions/* 的 tag 固定到 commit SHA）
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main, develop]

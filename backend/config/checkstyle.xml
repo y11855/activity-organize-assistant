@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<!DOCTYPE module PUBLIC
+        "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN"
+        "https://checkstyle.org/dtds/configuration_1_3.dtd">
+<!--
+  精简静态检查规则：只保留「确实会出问题且不会造成大量风格噪声」的条目。
+  一是导入相关的三类问题（星号导入、未使用导入、重复导入），
+  二是强制大括号与禁止制表符，避免缩进混乱。
+
+  只报告不阻断：pom 中 failOnViolation=false，违规数量在 target/checkstyle-result.xml 中统计。
+-->
+<module name="Checker">
+    <property name="charset" value="UTF-8"/>
+    <property name="severity" value="warning"/>
+    <property name="fileExtensions" value="java"/>
+
+    <!-- 禁止使用制表符缩进 -->
+    <module name="FileTabCharacter">
+        <property name="eachLine" value="true"/>
+    </module>
+
+    <module name="TreeWalker">
+        <!-- 禁止 import xxx.* 形式的星号导入 -->
+        <module name="AvoidStarImport"/>
+        <!-- 检测未使用的导入 -->
+        <module name="UnusedImports">
+            <property name="processJavadoc" value="true"/>
+        </module>
+        <!-- 检测重复导入（含 java.lang 冗余导入） -->
+        <module name="RedundantImport"/>
+        <!-- if/else/for/while 必须带大括号 -->
+        <module name="NeedBraces"/>
+    </module>
+</module>

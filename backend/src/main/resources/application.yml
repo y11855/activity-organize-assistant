@@ -9,7 +9,8 @@ spring:
   application:
     name: activity-assistant
   profiles:
-    active: dev
+    # 默认仍为 dev；生产部署必须通过 SPRING_PROFILES_ACTIVE=prod 显式切换
+    active: ${SPRING_PROFILES_ACTIVE:dev}
   servlet:
     multipart:
       max-file-size: 50MB
@@ -55,6 +56,17 @@ app:
   direct-max-size: 5242880
   # 分片上传允许的最大文件（字节），默认 1GB
   max-file-size: 1073741824
+  # 上传文件访问签名：静态映射不鉴权，地址带 HMAC 签名与过期时间，防止地址外泄后被长期盗链
+  # 生产必须用环境变量 APP_MEDIA_SIGN_SECRET 覆盖默认值，多实例部署时各节点必须一致
+  media:
+    sign-secret: ${APP_MEDIA_SIGN_SECRET:dev-only-media-sign-secret}
+    # 签名有效期（秒），默认 30 天
+    sign-ttl-seconds: 2592000
+  # CORS 允许来源：逗号分隔，只填实际使用的前端地址，禁止使用 *
+  cors:
+    allowed-origins: ${APP_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
+  # 是否信任反向代理的 X-Forwarded-For：仅当服务部署在受信代理之后才可置为 true
+  trust-proxy: ${APP_TRUST_PROXY:false}
 
 # 业务配置
 activity-assistant:
@@ -82,8 +94,9 @@ activity-assistant:
     # 默认提前提醒时间（分钟）
     default-advance-minutes: 30
 
-# Swagger
+# Swagger（Knife4j）：默认关闭，仅开发环境通过 application-dev.yml 打开，
+# 避免生产环境暴露全部接口、参数结构与权限注解
 knife4j:
-  enable: true
+  enable: ${KNIFE4J_ENABLE:false}
   setting:
     language: zh_cn

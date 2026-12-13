@@ -3,6 +3,7 @@ package com.aiapp.activityassistant.service;
 import cn.hutool.crypto.digest.BCrypt;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.common.utils.PasswordPolicy;
 import com.aiapp.activityassistant.dto.EmailLoginDTO;
 import com.aiapp.activityassistant.dto.LoginDTO;
 import com.aiapp.activityassistant.dto.RegisterDTO;
@@ -10,6 +11,7 @@ import com.aiapp.activityassistant.dto.ResetPasswordByEmailDTO;
 import com.aiapp.activityassistant.entity.User;
 import com.aiapp.activityassistant.vo.LoginVO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -22,6 +24,7 @@ import java.util.Objects;
  * 登录成功后签发 Redis token，密码变更或账号被禁用时统一吊销该用户的全部 token。
  */
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class AuthService {
 
@@ -73,15 +76,19 @@ public class AuthService {
 
     /**
      * 发送登录用邮箱验证码：邮箱必须已绑定账号。
+     *
+     * 防账号枚举：邮箱未绑定或账号被禁用时同样返回成功，只是不再真正发信，
+     * 使调用方无法通过错误文案判断邮箱是否注册。
+     *
+     * @param ip 客户端 IP，用于发送频次限流
      */
-    public void sendLoginCode(String email) {
+    public void sendLoginCode(String email, String ip) {
         String key = EmailCodeService.normalize(email);
+        emailCodeService.checkIpLimit("login", ip);
         User user = userService.getByEmail(key);
-        if (user == null) {
-            throw new BusinessException(ResultCode.EMAIL_NOT_BOUND, "该邮箱未绑定账号，请先登录后绑定邮箱");
-        }
-        if (Objects.equals(0, user.getStatus())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "账号已被禁用");
+        if (user == null || Objects.equals(0, user.getStatus())) {
+            log.debug("[认证] 登录验证码请求未匹配可用账号，静默跳过");
+            return;
         }
         emailCodeService.send(key);
     }
@@ -126,15 +133,18 @@ public class AuthService {
 
     /**
      * 忘记密码——发送重置验证码：邮箱必须已绑定账号。
+     *
+     * 与登录验证码一致：邮箱未绑定或账号被禁用时也返回成功但不发信，避免暴露账号是否存在。
+     *
+     * @param ip 客户端 IP，用于发送频次限流
      */
-    public void sendResetCode(String email) {
+    public void sendResetCode(String email, String ip) {
         String key = EmailCodeService.normalize(email);
+        emailCodeService.checkIpLimit("reset", ip);
         User user = userService.getByEmail(key);
-        if (user == null) {
-            throw new BusinessException(ResultCode.EMAIL_NOT_BOUND, "该邮箱未绑定账号，无法找回密码");
-        }
-        if (Objects.equals(0, user.getStatus())) {
-            throw new BusinessException(ResultCode.FORBIDDEN, "账号已被禁用");
+        if (user == null || Objects.equals(0, user.getStatus())) {
+            log.debug("[认证] 重置验证码请求未匹配可用账号，静默跳过");
+            return;
         }
         emailCodeService.sendReset(key);
     }
@@ -150,9 +160,7 @@ public class AuthService {
         }
         emailCodeService.verifyReset(email, dto.getCode());
         String rawPassword = loginCryptoService.decrypt(dto.getPassword());
-        if (rawPassword.length() < 6 || rawPassword.length() > 20) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "密码长度需为 6-20 位");
-        }
+        PasswordPolicy.validate(rawPassword);
         user.setPassword(BCrypt.hashpw(rawPassword));
         userService.updateById(user);
         // 密码变更后所有已登录会话强制下线
@@ -165,9 +173,7 @@ public class AuthService {
     public LoginVO register(RegisterDTO dto) {
         // 与登录一致：密码在传输过程中始终是 RSA 密文
         String rawPassword = loginCryptoService.decrypt(dto.getPassword());
-        if (rawPassword.length() < 6 || rawPassword.length() > 20) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "密码长度需为 6-20 位");
-        }
+        PasswordPolicy.validate(rawPassword);
         String username = dto.getUsername().trim();
         if (userService.getByUsername(username) != null) {
             throw new BusinessException(ResultCode.RESOURCE_DUPLICATE, "用户名已被占用");

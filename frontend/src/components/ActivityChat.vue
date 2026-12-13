@@ -3,7 +3,7 @@
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Microphone, Picture } from '@element-plus/icons-vue'
-import { listChatMessages, sendChatMessage, uploadChatMedia } from '@/api/chat'
+import { listChatMessages, sendChatMessage, uploadChatMedia, createChatWsTicket } from '@/api/chat'
 import { useUserStore } from '@/stores'
 import type { ChatMessageVO } from '@/types'
 
@@ -72,31 +72,46 @@ async function loadHistory() {
   }
 }
 
-/** 建立 WebSocket 连接；断线后 5 秒自动重连，组件卸载后不再重连 */
+/**
+ * 建立 WebSocket 连接；断线后 5 秒自动重连，组件卸载后不再重连。
+ * 连接前先取一次性握手票据，URL 中不再出现可长期复用的登录令牌。
+ */
 function connect() {
   if (closed) {
     return
   }
-  const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
-  socket = new WebSocket(
-    `${protocol}://${location.host}/api/ws/chat?token=${userStore.token}&activityId=${props.activityId}`
-  )
-  socket.onopen = () => {
-    connected.value = true
-  }
-  socket.onmessage = (event) => {
-    try {
-      append(JSON.parse(event.data) as ChatMessageVO)
-    } catch {
-      // 忽略非 JSON 心跳帧
-    }
-  }
-  socket.onclose = () => {
-    connected.value = false
-    if (!closed) {
-      retryTimer = window.setTimeout(connect, 5000)
-    }
-  }
+  createChatWsTicket(props.activityId)
+    .then((ticket) => {
+      if (closed) {
+        return
+      }
+      const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
+      socket = new WebSocket(
+        `${protocol}://${location.host}/api/ws/chat?ticket=${encodeURIComponent(ticket)}`
+      )
+      socket.onopen = () => {
+        connected.value = true
+      }
+      socket.onmessage = (event) => {
+        try {
+          append(JSON.parse(event.data) as ChatMessageVO)
+        } catch {
+          // 忽略非 JSON 心跳帧
+        }
+      }
+      socket.onclose = () => {
+        connected.value = false
+        if (!closed) {
+          retryTimer = window.setTimeout(connect, 5000)
+        }
+      }
+    })
+    .catch(() => {
+      // 票据获取失败（如登录已过期）按断线处理，交给重试逻辑
+      if (!closed) {
+        retryTimer = window.setTimeout(connect, 5000)
+      }
+    })
 }
 
 /** 发送文本消息：内容去空白后提交，成功后清空输入并追加到列表 */

@@ -10,6 +10,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.method.HandlerMethod;
@@ -42,6 +43,14 @@ public class LogInterceptor implements HandlerInterceptor {
     /** 不需要采集的静态资源与文档路径 */
     private static final List<String> IGNORED_PREFIXES = List.of(
             "/uploads", "/doc.html", "/v3/", "/swagger", "/webjars", "/favicon", "/druid", "/error", "/ws");
+    /**
+     * 不需要采集的路径（正则）：聊天收发与媒体上传。
+     *
+     * 聊天记录设计要求不落数据库，日志表若记录正文与媒体地址会形成长期留存，
+     * 因此这些接口整体跳过采集，避免聊天内容进入 sys_log。
+     */
+    private static final List<Pattern> IGNORED_PATTERNS = List.of(
+            Pattern.compile("^/activities/\\d+/chat/.*$"));
     /** 写操作：额外归类为「操作日志」 */
     private static final Set<String> WRITE_METHODS = Set.of("POST", "PUT", "DELETE", "PATCH");
     /** 登录相关接口 */
@@ -112,6 +121,14 @@ public class LogInterceptor implements HandlerInterceptor {
 
     private final LogService logService;
     private final ObjectMapper objectMapper;
+
+    /**
+     * 是否信任反向代理传来的 X-Forwarded-For。
+     *
+     * 未部署在受信代理之后时该请求头可被客户端随意伪造，默认不信任，只取 remoteAddr。
+     */
+    @Value("${app.trust-proxy:false}")
+    private boolean trustProxy;
 
     /**
      * 记录请求开始时间，供 {@link #afterCompletion} 计算耗时。
@@ -261,12 +278,15 @@ public class LogInterceptor implements HandlerInterceptor {
         return contextPath.isEmpty() ? uri : uri.substring(contextPath.length());
     }
 
-    /** 是否采集：跳过静态资源、OPTIONS 预检 */
+    /** 是否采集：跳过静态资源、聊天接口、OPTIONS 预检 */
     private boolean isLoggable(HttpServletRequest request, String path) {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return false;
         }
-        return IGNORED_PREFIXES.stream().noneMatch(path::startsWith);
+        if (IGNORED_PREFIXES.stream().anyMatch(path::startsWith)) {
+            return false;
+        }
+        return IGNORED_PATTERNS.stream().noneMatch(pattern -> pattern.matcher(path).matches());
     }
 
     /** 解析业务模块：先精确匹配页面级路径，再匹配带 ID 的接口，最后回退到首段映射 */
@@ -291,11 +311,16 @@ public class LogInterceptor implements HandlerInterceptor {
         return MODULE_NAMES.getOrDefault(first, "其他");
     }
 
-    /** 客户端 IP：优先取代理转发头 */
+    /** 客户端 IP：仅在显式信任反代时读取转发头，否则用连接地址，避免日志 IP 被伪造 */
     private String resolveIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(forwarded)) {
-            return forwarded.split(",")[0].trim();
+        if (trustProxy) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (StringUtils.hasText(forwarded)) {
+                String ip = forwarded.split(",")[0].trim();
+                if (!ip.isEmpty()) {
+                    return ip;
+                }
+            }
         }
         return request.getRemoteAddr();
     }

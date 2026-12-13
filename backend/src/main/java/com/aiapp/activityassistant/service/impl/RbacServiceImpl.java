@@ -6,6 +6,7 @@ import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.redis.RedisService;
 import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.common.utils.PasswordPolicy;
 import com.aiapp.activityassistant.dto.AdminUserCreateDTO;
 import com.aiapp.activityassistant.dto.RoleSaveDTO;
 import com.aiapp.activityassistant.entity.Permission;
@@ -591,11 +592,9 @@ public class RbacServiceImpl implements RbacService {
     }
 
     /**
-     * 校验明文密码长度在 6 至 20 位之间。
+     * 校验明文密码强度：8-20 位且同时包含字母和数字，与注册/重置密码规则保持一致。
      */
     private void validatePassword(String rawPassword) {
-        if (rawPassword == null || rawPassword.length() < 6 || rawPassword.length() > 20) {
-            throw new BusinessException(ResultCode.PARAM_ERROR, "密码长度需为 6-20 位");
-        }
+        PasswordPolicy.validate(rawPassword);
     }
 }

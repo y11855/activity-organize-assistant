@@ -1,0 +1,5 @@
+TARGET_CLASS,criterion,Coverage,Total_Goals,Covered_Goals
+com.aiapp.activityassistant.common.utils.FileSignatureUtils,LINE;BRANCH,0.8501855287569573,120,101
+com.aiapp.activityassistant.common.utils.PasswordPolicy,LINE;BRANCH,0.8571428571428572,17,15
+com.aiapp.activityassistant.common.dto.PageQuery,LINE;BRANCH,0.8714285714285714,50,41
+com.aiapp.activityassistant.common.utils.FileSignatureUtils,LINE;BRANCH,0.8274582560296846,120,100

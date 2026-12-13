@@ -31,8 +31,10 @@ spring:
         wall:
           enabled: true
       # —— Druid 监控页面：/api/druid ——
+      # 默认关闭：监控页在 Shiro 中匿名放行，开启即暴露 SQL 语句与连接池信息。
+      # 本地排障时用环境变量 DRUID_STAT_ENABLED=true 临时打开，用完即关。
       stat-view-servlet:
-        enabled: true
+        enabled: ${DRUID_STAT_ENABLED:false}
         url-pattern: /druid/*
         login-username: ${DRUID_USER:admin}
         login-password: ${DRUID_PASSWORD:ENC(Zlar6hw7spjxlcLeyfXNisFKYnVs8f8chGR6prNVMCQmxmkheiULmxGjsAFVYCtY)}
@@ -95,6 +97,10 @@ spring:
 logging:
   level:
     com.aiapp.activityassistant: debug
+
+# 开发环境打开接口文档，便于联调；生产由 application-prod.yml 关闭
+knife4j:
+  enable: true
 
 # —— 配置加密（Jasypt）——
 # yml 中所有 ENC(...) 包裹的值会在启动时用主密钥解密。

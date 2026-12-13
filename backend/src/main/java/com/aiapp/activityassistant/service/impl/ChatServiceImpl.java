@@ -4,6 +4,8 @@ import cn.hutool.core.util.IdUtil;
 import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.common.utils.FileSignatureUtils;
+import com.aiapp.activityassistant.config.MediaUrlSigner;
 import com.aiapp.activityassistant.dto.ChatMessageDTO;
 import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.User;
@@ -13,6 +15,7 @@ import com.aiapp.activityassistant.service.MessageService;
 import com.aiapp.activityassistant.service.UserService;
 import com.aiapp.activityassistant.vo.ChatMessageVO;
 import com.aiapp.activityassistant.vo.FileUploadVO;
+import com.aiapp.activityassistant.ws.ChatWsTicketService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -85,6 +88,8 @@ public class ChatServiceImpl implements ChatService {
     private final ActivityService activityService;
     private final UserService userService;
     private final MessageService messageService;
+    private final MediaUrlSigner mediaUrlSigner;
+    private final ChatWsTicketService chatWsTicketService;
 
     /** 上传根目录：与文件服务共用，静态映射为 /uploads/** */
     @Value("${app.upload-dir:uploads}")
@@ -199,6 +204,18 @@ public class ChatServiceImpl implements ChatService {
                     ? "图片仅支持 jpg/jpeg/png/webp/gif 格式"
                     : "语音仅支持 webm/ogg/mp3/m4a/wav 格式");
         }
+        // 扩展名可伪造：图片再按文件头校验真实格式，避免把任意文件改名成图片上传
+        if (image) {
+            byte[] head;
+            try (InputStream in = file.getInputStream()) {
+                head = in.readNBytes(16);
+            } catch (IOException e) {
+                throw new BusinessException(ResultCode.SERVER_ERROR, "图片读取失败，请重试");
+            }
+            if (!FileSignatureUtils.matches(ext, head)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "图片内容与扩展名不符，已拒绝上传");
+            }
+        }
 
         // 文件名随机生成，避免重名覆盖；按月分目录，便于后续批量清理
         String relative = MEDIA_DIR + "/" + LocalDateTime.now().format(MONTH_FORMAT)
@@ -217,7 +234,19 @@ public class ChatServiceImpl implements ChatService {
         String displayName = originName.isEmpty()
                 ? ("聊天" + (image ? "图片" : "语音") + "." + ext) : originName;
         // 与其他文件服务保持一致：地址带 /api 上下文路径，开发代理与生产网关都能直接访问
-        return new FileUploadVO(null, displayName, file.getSize(), "/api/uploads/" + relative);
+        // 静态映射不鉴权，这里返回带签名的短期地址，避免地址外泄后被长期盗链
+        return new FileUploadVO(null, displayName, file.getSize(), mediaUrlSigner.sign(relative));
+    }
+
+    /**
+     * 签发 WebSocket 握手票据：把令牌从连接 URL 中移除，改用 60 秒一次性的票据。
+     *
+     * 票据与「当前用户 + 活动」绑定，握手时消费即失效，代理日志即使记录 URL 也无法复用。
+     */
+    @Override
+    public String createWsTicket(Long activityId) {
+        activityService.checkAccess(activityId);
+        return chatWsTicketService.issue(UserContext.getCurrentUserId(), activityId);
     }
 
     /** 把消息写入 Redis 最近消息列表：新消息在表头，并裁剪长度、刷新过期时间 */

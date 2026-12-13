@@ -13,8 +13,10 @@ import com.aiapp.activityassistant.service.LoginCryptoService;
 import com.aiapp.activityassistant.vo.LoginVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -40,6 +42,10 @@ public class AuthController {
     private final AuthService authService;
     private final LoginCryptoService loginCryptoService;
     private final CaptchaService captchaService;
+
+    /** 是否信任反向代理的 X-Forwarded-For；未部署在受信代理之后时必须保持 false */
+    @Value("${app.trust-proxy:false}")
+    private boolean trustProxy;
 
     /**
      * 获取登录密码加密公钥。
@@ -79,8 +85,8 @@ public class AuthController {
      */
     @Operation(summary = "发送登录邮箱验证码")
     @PostMapping("/email-code")
-    public Result<Void> emailCode(@Valid @RequestBody EmailCodeDTO dto) {
-        authService.sendLoginCode(dto.getEmail());
+    public Result<Void> emailCode(@Valid @RequestBody EmailCodeDTO dto, HttpServletRequest request) {
+        authService.sendLoginCode(dto.getEmail(), resolveClientIp(request));
         return Result.success();
     }
 
@@ -125,8 +131,8 @@ public class AuthController {
      */
     @Operation(summary = "忘记密码：发送重置验证码")
     @PostMapping("/reset-code")
-    public Result<Void> resetCode(@Valid @RequestBody EmailCodeDTO dto) {
-        authService.sendResetCode(dto.getEmail());
+    public Result<Void> resetCode(@Valid @RequestBody EmailCodeDTO dto, HttpServletRequest request) {
+        authService.sendResetCode(dto.getEmail(), resolveClientIp(request));
         return Result.success();
     }
 
@@ -231,5 +237,22 @@ public class AuthController {
             return authorization.substring(7);
         }
         return null;
+    }
+
+    /**
+     * 客户端 IP：仅在显式信任反向代理时读取转发头，否则取连接地址，
+     * 避免伪造 X-Forwarded-For 绕过验证码发送限流。
+     */
+    private String resolveClientIp(HttpServletRequest request) {
+        if (trustProxy) {
+            String forwarded = request.getHeader("X-Forwarded-For");
+            if (forwarded != null && !forwarded.isBlank()) {
+                String ip = forwarded.split(",")[0].trim();
+                if (!ip.isEmpty()) {
+                    return ip;
+                }
+            }
+        }
+        return request.getRemoteAddr();
     }
 }

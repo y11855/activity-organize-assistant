@@ -98,8 +98,12 @@ async function doSubmitCreate() {
     ElMessage.warning('用户名需为 4-20 位字母、数字或下划线')
     return
   }
-  if (form.password.length < 6 || form.password.length > 20) {
-    ElMessage.warning('密码长度需为 6-20 位')
+  if (form.password.length < 8 || form.password.length > 20) {
+    ElMessage.warning('密码长度需为 8-20 位')
+    return
+  }
+  if (!/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
+    ElMessage.warning('密码需同时包含字母和数字')
     return
   }
   if (!form.roleIds.length) {
@@ -186,8 +190,12 @@ function openReset(row: UserAdminVO) {
 /** 重置密码：密码加密后提交，该用户需重新登录 */
 async function doSubmitReset() {
   if (!pwdTarget.value) return
-  if (newPassword.value.length < 6 || newPassword.value.length > 20) {
-    ElMessage.warning('密码长度需为 6-20 位')
+  if (newPassword.value.length < 8 || newPassword.value.length > 20) {
+    ElMessage.warning('密码长度需为 8-20 位')
+    return
+  }
+  if (!/[A-Za-z]/.test(newPassword.value) || !/\d/.test(newPassword.value)) {
+    ElMessage.warning('密码需同时包含字母和数字')
     return
   }
   pwdSaving.value = true
@@ -314,7 +322,7 @@ onMounted(loadList)
           <el-input v-model="createForm.nickname" placeholder="选填，默认与用户名相同" />
         </el-form-item>
         <el-form-item label="密码">
-          <el-input v-model="createForm.password" type="password" placeholder="6-20 位" show-password />
+          <el-input v-model="createForm.password" type="password" placeholder="8-20 位，含字母和数字" show-password />
         </el-form-item>
         <el-form-item label="角色">
           <el-select v-model="createForm.roleIds" multiple placeholder="请选择角色" style="width: 100%">
@@ -359,7 +367,7 @@ onMounted(loadList)
           <span>{{ pwdTarget?.nickname }}（{{ pwdTarget?.username }}）</span>
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="newPassword" type="password" placeholder="6-20 位" show-password />
+          <el-input v-model="newPassword" type="password" placeholder="8-20 位，含字母和数字" show-password />
         </el-form-item>
       </el-form>
       <template #footer>

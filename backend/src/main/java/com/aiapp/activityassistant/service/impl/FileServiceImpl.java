@@ -7,6 +7,8 @@ import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.common.utils.FileSignatureUtils;
+import com.aiapp.activityassistant.config.MediaUrlSigner;
 import com.aiapp.activityassistant.dto.ChunkInitDTO;
 import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.ActivityFile;
@@ -81,6 +83,7 @@ public class FileServiceImpl implements FileService {
     private final UserService userService;
     private final ActivityService activityService;
     private final MessageService messageService;
+    private final MediaUrlSigner mediaUrlSigner;
 
     @Value("${app.upload-dir:uploads}")
     private String uploadDir;
@@ -119,6 +122,10 @@ public class FileServiceImpl implements FileService {
         String displayName = (name == null || name.isBlank()) ? fileOriginName : sanitizeName(name);
         String ext = extOf(fileOriginName);
         checkExtension(ext);
+        // 扩展名可伪造：再按文件头校验真实类型，避免改名绕过白名单
+        if (!FileSignatureUtils.matches(ext, headOf(file))) {
+            throw new BusinessException(ResultCode.PARAM_ERROR, "文件内容与扩展名不符，已拒绝上传");
+        }
 
         StoredFile stored;
         try (InputStream in = file.getInputStream()) {
@@ -296,6 +303,16 @@ public class FileServiceImpl implements FileService {
         } catch (IOException e) {
             log.error("[分片上传] 合并失败 {}", uploadId, e);
             throw new BusinessException(ResultCode.SERVER_ERROR, "合并分片失败，请重试");
+        }
+
+        // 分片上传是绕过扩展名校验的另一条路径，合并后同样按文件头校验真实类型
+        if (!FileSignatureUtils.matches(ext, headOf(target))) {
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException e) {
+                log.warn("[分片上传] 非法文件清理失败 {}", target, e);
+            }
+            throw new BusinessException(ResultCode.PARAM_ERROR, "文件内容与扩展名不符，已拒绝上传");
         }
 
         ActivityFile record = new ActivityFile();
@@ -567,10 +584,10 @@ public class FileServiceImpl implements FileService {
     }
 
     /**
-     * 走 /api/uploads 静态映射，图片与 PDF 可直接在页面内预览。
+     * 生成带签名与过期时间的访问地址：静态映射本身不鉴权，靠签名防止地址外泄后被长期盗链。
      */
     private String urlOf(String relativePath) {
-        return "/api/uploads/" + relativePath.replace('\\', '/');
+        return mediaUrlSigner.sign(relativePath);
     }
 
     private String uploaderName(Long uploaderId) {
@@ -602,6 +619,25 @@ public class FileServiceImpl implements FileService {
         if (!ALLOWED_EXTENSIONS.contains(ext)) {
             throw new BusinessException(ResultCode.PARAM_ERROR,
                     "不支持的文件类型：" + (ext.isEmpty() ? "无扩展名" : ext));
+        }
+    }
+
+    /** 读取上传文件头（最多 16 字节），用于按真实内容校验类型 */
+    private byte[] headOf(MultipartFile file) {
+        try (InputStream in = file.getInputStream()) {
+            return in.readNBytes(16);
+        } catch (IOException e) {
+            throw new BusinessException(ResultCode.SERVER_ERROR, "文件读取失败，请重试");
+        }
+    }
+
+    /** 读取磁盘文件头（最多 16 字节），读取失败返回空数组，交由调用方按未知类型处理 */
+    private byte[] headOf(Path path) {
+        try (InputStream in = Files.newInputStream(path)) {
+            return in.readNBytes(16);
+        } catch (IOException e) {
+            log.warn("[文件校验] 读取文件头失败 {}", path, e);
+            return new byte[0];
         }
     }
 

@@ -19,7 +19,7 @@ public class RegisterDTO {
     @Pattern(regexp = "^[a-zA-Z0-9_]{4,20}$", message = "用户名需为 4-20 位字母、数字或下划线")
     private String username;
 
-    @Schema(description = "密码（前端 RSA 加密后的密文，明文 6-20 位）")
+    @Schema(description = "密码（前端 RSA 加密后的密文，明文 8-20 位且含字母和数字）")
     @NotBlank(message = "密码不能为空")
     private String password;
 

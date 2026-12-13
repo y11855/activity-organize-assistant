@@ -39,6 +39,11 @@ frontend/dist/
 frontend/dist-ssr/
 frontend/*.local
 
+# ===== 测试产物（覆盖率、E2E 报告与截图）=====
+frontend/coverage/
+frontend/playwright-report/
+frontend/test-results/
+
 # ===== 自动生成的类型文件 =====
 frontend/src/types/auto-imports.d.ts
 frontend/src/types/components.d.ts

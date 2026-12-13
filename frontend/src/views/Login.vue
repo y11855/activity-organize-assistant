@@ -173,8 +173,12 @@ const onResetPassword = debounce(async () => {
     ElMessage.warning('请输入邮箱和验证码')
     return
   }
-  if (resetForm.value.password.length < 6 || resetForm.value.password.length > 20) {
-    ElMessage.warning('密码长度需为 6-20 位')
+  if (resetForm.value.password.length < 8 || resetForm.value.password.length > 20) {
+    ElMessage.warning('密码长度需为 8-20 位')
+    return
+  }
+  if (!/[A-Za-z]/.test(resetForm.value.password) || !/\d/.test(resetForm.value.password)) {
+    ElMessage.warning('密码需同时包含字母和数字')
     return
   }
   if (resetForm.value.password !== resetForm.value.confirmPassword) {
@@ -297,7 +301,7 @@ onMounted(loadCaptcha)
           </div>
         </el-form-item>
         <el-form-item label="新密码">
-          <el-input v-model="resetForm.password" type="password" placeholder="请输入新密码（6-20位）" show-password />
+          <el-input v-model="resetForm.password" type="password" placeholder="请输入新密码（8-20位，含字母和数字）" show-password />
         </el-form-item>
         <el-form-item label="确认密码">
           <el-input v-model="resetForm.confirmPassword" type="password" placeholder="请再次输入新密码" show-password />

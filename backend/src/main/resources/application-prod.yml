@@ -1,0 +1,122 @@
+# 生产环境配置：由 SPRING_PROFILES_ACTIVE=prod 激活
+#
+# 与开发环境的差异（均为安全加固项）：
+#   1. 数据源 / Redis / Kafka / Elasticsearch 的连接信息与口令全部由环境变量注入，不再继承本地默认值；
+#   2. 关闭 MyBatis SQL 打印与 debug 日志，避免业务数据进入日志文件；
+#   3. 关闭 Knife4j 接口文档与 Druid 监控页；
+#   4. 上传地址签名密钥必须显式提供（APP_MEDIA_SIGN_SECRET），多实例部署时各节点必须一致。
+#
+# 部署检查清单（缺一不可）：
+#   - MySQL / Redis / Kafka / Elasticsearch 必须启用认证并做网络隔离，禁止直接暴露公网；
+#   - JASYPT_ENCRYPTOR_PASSWORD 由密钥管理系统下发，禁止写入配置文件或脚本；
+#   - APP_CORS_ORIGINS 只填真实前端域名；APP_TRUST_PROXY 仅当前置受信代理时才设为 true；
+#   - 数据库初始化不要直接执行带演示账号的 init.sql，admin 初始口令会在启动时被自动更换。
+spring:
+  datasource:
+    type: com.alibaba.druid.pool.DruidDataSource
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: ${MYSQL_URL}
+    username: ${MYSQL_USER}
+    password: ${MYSQL_PASSWORD}
+    druid:
+      # —— 连接池大小 ——
+      initial-size: 5
+      min-idle: 10
+      max-active: 20
+      max-wait: 60000
+      # —— 连接保活与检测 ——
+      validation-query: SELECT 1
+      test-while-idle: true
+      test-on-borrow: false
+      test-on-return: false
+      time-between-eviction-runs-millis: 60000
+      min-evictable-idle-time-millis: 300000
+      # —— 监控统计 ——
+      filters: stat,wall
+      filter:
+        stat:
+          enabled: true
+          log-slow-sql: true
+          slow-sql-millis: 1000
+          merge-sql: true
+        wall:
+          enabled: true
+      # 生产不开放监控页：其中的 SQL 与连接池信息属于敏感运维数据
+      stat-view-servlet:
+        enabled: false
+      web-stat-filter:
+        enabled: true
+        url-pattern: /*
+        exclusions: '*.js,*.gif,*.jpg,*.png,*.css,*.ico,/druid/*'
+      aop-patterns: com.aiapp.activityassistant.service.*,com.aiapp.activityassistant.tool.*
+  kafka:
+    bootstrap-servers: ${KAFKA_SERVERS}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: 1
+      retries: 2
+      properties:
+        max.block.ms: 1000
+    consumer:
+      group-id: activity-assistant-dashboard
+      auto-offset-reset: latest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: record
+      missing-topics-fatal: false
+    admin:
+      fail-fast: false
+      properties:
+        retries: 0
+        request.timeout.ms: 2000
+        default.api.timeout.ms: 3000
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT:6379}
+      # 生产必须设置口令，禁止无认证实例
+      password: ${REDIS_PASSWORD}
+      database: ${REDIS_DATABASE:0}
+      timeout: 5000ms
+      lettuce:
+        pool:
+          max-active: 16
+          max-idle: 8
+          min-idle: 2
+          max-wait: 3000ms
+  elasticsearch:
+    uris: ${ES_URIS}
+    connection-timeout: 3s
+    socket-timeout: 5s
+
+# 生产关闭 SQL 日志：StdOut 实现会把完整语句与参数打到容器标准输出
+mybatis-plus:
+  configuration:
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+
+# 生产关闭接口文档
+knife4j:
+  enable: false
+
+logging:
+  level:
+    root: info
+    com.aiapp.activityassistant: info
+
+app:
+  # 上传地址签名密钥：生产必须由环境变量提供，且多实例保持一致
+  media:
+    sign-secret: ${APP_MEDIA_SIGN_SECRET}
+  # 允许的前端来源：逗号分隔，禁止使用 *
+  cors:
+    allowed-origins: ${APP_CORS_ORIGINS}
+
+# —— 配置加密（Jasypt）——
+jasypt:
+  encryptor:
+    algorithm: PBEWITHHMACSHA512ANDAES_256
+    iv-generator-classname: org.jasypt.iv.RandomIvGenerator
+    string-output-type: base64
+    password: ${JASYPT_ENCRYPTOR_PASSWORD}

@@ -68,6 +68,20 @@ public class RedisService {
         return redisTemplate.opsForSet().add(KEY_PREFIX + key, values);
     }
 
+    /**
+     * 计数自增（限流场景）：key 不存在时写入 1 并设置过期时间，后续只自增不续期。
+     *
+     * @return 自增后的计数值；Redis 不可用时返回 {@code null}
+     */
+    public Long increment(String key, Duration timeout) {
+        String fullKey = KEY_PREFIX + key;
+        Long value = redisTemplate.opsForValue().increment(fullKey);
+        if (value != null && value == 1L) {
+            redisTemplate.expire(fullKey, timeout);
+        }
+        return value;
+    }
+
     /** 读取集合全部元素 */
     public java.util.Set<Object> sMembers(String key) {
         return redisTemplate.opsForSet().members(KEY_PREFIX + key);

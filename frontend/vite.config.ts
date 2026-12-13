@@ -1,5 +1,7 @@
 // Vite 构建配置：开发代理、CDN base、Element Plus 自动导入、分包
-import { defineConfig, loadEnv } from 'vite'
+// 同时承载 Vitest 单元测试配置（test 段），构建时该段被忽略
+import { defineConfig } from 'vitest/config'
+import { loadEnv } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
@@ -57,6 +59,21 @@ export default defineConfig(({ mode }) => {
             element: ['element-plus', '@element-plus/icons-vue']
           }
         }
+      }
+    },
+    // 单元测试：jsdom 提供浏览器环境，覆盖率只统计 src/utils 与 src/components
+    test: {
+      environment: 'jsdom',
+      include: ['src/**/*.spec.ts'],
+      restoreMocks: true,
+      // Element Plus 组件自带 css 引入，需交给 Vite 处理而不是被 Node 直接加载
+      server: { deps: { inline: ['element-plus'] } },
+      coverage: {
+        provider: 'v8',
+        reporter: ['text', 'html'],
+        reportsDirectory: 'coverage',
+        include: ['src/utils/**/*.ts', 'src/components/**/*.vue'],
+        exclude: ['src/**/*.spec.ts']
       }
     }
   }

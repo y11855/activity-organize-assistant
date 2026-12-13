@@ -29,6 +29,10 @@ public class EmailCodeService {
     /** 忘记密码场景使用独立的 key 前缀，与登录/绑定验证码互不影响 */
     private static final String RESET_KEY = "captcha:reset:";
     private static final String RESET_LIMIT_KEY = "captcha:reset:limit:";
+    /** 同一 IP 每小时的验证码请求次数上限，防止换邮箱持续触发发信 */
+    private static final String IP_LIMIT_KEY = "captcha:ip-limit:";
+    private static final int IP_LIMIT_PER_HOUR = 10;
+    private static final Duration IP_LIMIT_TTL = Duration.ofHours(1);
     private static final Duration CODE_TTL = Duration.ofMinutes(5);
     private static final Duration LIMIT_TTL = Duration.ofSeconds(60);
 
@@ -73,6 +77,25 @@ public class EmailCodeService {
      */
     public void verifyReset(String email, String code) {
         verifyWith(RESET_KEY, email, code);
+    }
+
+    /**
+     * 按 IP 限流：同一 IP 每小时最多请求 {@value #IP_LIMIT_PER_HOUR} 次验证码。
+     *
+     * 邮箱维度已有 60 秒限制，这里补 IP 维度，避免攻击者轮换邮箱轰炸发信接口。
+     *
+     * @param scene 场景标识（login / reset），不同场景独立计数
+     * @param ip 客户端 IP
+     * @throws BusinessException 超出上限时抛出
+     */
+    public void checkIpLimit(String scene, String ip) {
+        if (ip == null || ip.isBlank()) {
+            return;
+        }
+        Long count = redisService.increment(IP_LIMIT_KEY + scene + ":" + ip, IP_LIMIT_TTL);
+        if (count != null && count > IP_LIMIT_PER_HOUR) {
+            throw new BusinessException(ResultCode.FREQUENT_OPERATION, "验证码请求过于频繁，请稍后再试");
+        }
     }
 
     /**

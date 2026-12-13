@@ -33,6 +33,17 @@ export function sendChatMessage(activityId: string, payload: SendChatMessagePayl
 }
 
 /**
+ * 获取 WebSocket 握手票据（一次性，60 秒有效）。
+ * 连接 URL 只携带票据，不再携带可直接复用的登录令牌。
+ */
+export function createChatWsTicket(activityId: string) {
+  return request<{ ticket: string }>({
+    url: `/activities/${activityId}/chat/ws-ticket`,
+    method: 'POST'
+  }).then((res) => res.ticket)
+}
+
+/**
  * 上传聊天媒体（小图片或短语音）。
  * 只落盘并返回访问地址，不创建数据库记录；返回的 url 用于发送消息时的 mediaUrl。
  */
