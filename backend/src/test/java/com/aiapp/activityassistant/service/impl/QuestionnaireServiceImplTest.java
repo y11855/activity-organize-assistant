@@ -495,6 +495,126 @@ class QuestionnaireServiceImplTest {
                         eq(UserBehaviorPublisher.TYPE_VIEW), eq(30));
     }
 
+    @Test
+    @DisplayName("已发布问卷分页使用列表数据并补全报名人数")
+    void listPublishedEnrichesPage() {
+        Page<Questionnaire> page = new Page<>(1, 10);
+        page.setRecords(List.of(questionnaire(1L, 10L, 1)));
+        page.setTotal(1);
+        when(questionnaireMapper.selectPage(any(Page.class), any())).thenReturn(page);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTitle("元旦晚会");
+        activity.setTag("sports");
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(1L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+
+        PageVO<QuestionnaireVO> result = service.listPublished(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals(1, result.getRecords().get(0).getResponseCount());
+        assertEquals("元旦晚会", result.getRecords().get(0).getActivityTitle());
+    }
+
+    @Test
+    @DisplayName("我报名的问卷只保留报名类型并按报名时间顺序分页")
+    void listRegisteredFiltersRegistrationQuestionnaires() {
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(1L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectBatchIds(any())).thenReturn(List.of(q));
+        when(activityService.listByIds(any())).thenReturn(List.of());
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRegistered(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals(1L, result.getRecords().get(0).getId().longValue());
+        assertTrue(result.getRecords().get(0).getRegistered());
+    }
+
+    @Test
+    @DisplayName("我点赞的问卷按点赞记录加载并标记已点赞")
+    void listLikedMapsLikedState() {
+        QuestionnaireLike like = new QuestionnaireLike();
+        like.setQuestionnaireId(1L);
+        like.setUserId(CURRENT_USER_ID);
+        when(likeMapper.selectList(any())).thenReturn(List.of(like));
+        when(questionnaireMapper.selectBatchIds(any()))
+                .thenReturn(List.of(questionnaire(1L, 10L, 1)));
+        when(activityService.listByIds(any())).thenReturn(List.of());
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listLiked(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertTrue(result.getRecords().get(0).getLiked());
+    }
+
+    @Test
+    @DisplayName("兴趣推荐按标签匹配活动并排除已报名问卷")
+    void listRecommendedUsesInterestTags() {
+        UserRecommendation interest = new UserRecommendation();
+        interest.setUserId(CURRENT_USER_ID);
+        interest.setTag("sports");
+        when(recommendationMapper.selectList(any())).thenReturn(List.of(interest));
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setCreatorId(2L);
+        activity.setTag("sports");
+        activity.setTitle("荧光夜跑");
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(activity));
+        when(questionnaireMapper.selectList(any()))
+                .thenReturn(List.of(questionnaire(1L, 10L, 1)));
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRecommended(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals("荧光夜跑", result.getRecords().get(0).getActivityTitle());
+    }
+
+    @Test
+    @DisplayName("冷启动无兴趣标签时推荐直接返回空")
+    void listRecommendedColdStartReturnsEmpty() {
+        when(recommendationMapper.selectList(any())).thenReturn(List.of());
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRecommended(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+    }
+
+    @Test
+    @DisplayName("报名明细可以导出为 Excel 字节流")
+    void exportResponsesReturnsExcelBytes() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setRespondentName("张三");
+        response.setStatus(1);
+        response.setAnswer("{\"q1\":\"A\"}");
+        response.setSubmitTime(LocalDateTime.now());
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+
+        byte[] bytes = service.exportResponses(1L);
+
+        assertTrue(bytes.length > 0);
+        verify(activityService).checkManage(10L, "questionnaire:manage");
+    }
+
     private Questionnaire questionnaire(Long id, Long activityId, int status) {
         Questionnaire q = new Questionnaire();
         q.setId(id);
