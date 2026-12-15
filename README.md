@@ -148,6 +148,8 @@ npm test
 
 当前覆盖全局搜索、Shiro 认证、Token、验证码、登录加密、RBAC、媒体签名、密码策略、文件签名、工具函数、ActivityTree 与 SearchResult 等核心逻辑；测试不依赖 MySQL、Redis、Elasticsearch 或 Kafka。
 
+后端执行 `mvn test` 会自动生成 JaCoCo 覆盖率报告，报告位置：`backend/target/site/jacoco/index.html`。
+
 ## 环境变量
 
 ### 后端 ([env.example](backend/env.example))
