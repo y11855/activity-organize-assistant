@@ -1,11 +1,14 @@
 package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.dto.PageQuery;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
 import com.aiapp.activityassistant.common.mq.ActivityEventType;
 import com.aiapp.activityassistant.common.mq.UserBehaviorPublisher;
+import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.dto.BehaviorReportDTO;
 import com.aiapp.activityassistant.dto.QuestionnaireSaveDTO;
 import com.aiapp.activityassistant.dto.ResponseSubmitDTO;
 import com.aiapp.activityassistant.entity.Activity;
@@ -13,12 +16,20 @@ import com.aiapp.activityassistant.entity.Questionnaire;
 import com.aiapp.activityassistant.entity.QuestionnaireLike;
 import com.aiapp.activityassistant.entity.QuestionnaireResponse;
 import com.aiapp.activityassistant.entity.User;
+import com.aiapp.activityassistant.entity.UserRecommendation;
 import com.aiapp.activityassistant.mapper.QuestionnaireLikeMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireResponseMapper;
 import com.aiapp.activityassistant.mapper.UserRecommendationMapper;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.UserService;
+import com.aiapp.activityassistant.vo.QuestionnaireResponseVO;
+import com.aiapp.activityassistant.vo.QuestionnaireVO;
+import com.aiapp.activityassistant.vo.ResponseStatisticsVO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -31,12 +42,15 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -74,6 +88,11 @@ class QuestionnaireServiceImplTest {
         service = new QuestionnaireServiceImpl(activityService, responseMapper, likeMapper,
                 recommendationMapper, userService, eventPublisher, behaviorPublisher);
         ReflectionTestUtils.setField(service, "baseMapper", questionnaireMapper);
+        for (Class<?> entity : List.of(Activity.class, Questionnaire.class, QuestionnaireLike.class,
+                QuestionnaireResponse.class, UserRecommendation.class)) {
+            TableInfoHelper.initTableInfo(
+                    new MapperBuilderAssistant(new MybatisConfiguration(), ""), entity);
+        }
         UserContext.setCurrentUser(CURRENT_USER_ID, List.of("leader"),
                 List.of("questionnaire:view", "questionnaire:manage"));
     }
@@ -248,6 +267,234 @@ class QuestionnaireServiceImplTest {
                 q.getId().equals(2L)));
     }
 
+    @Test
+    @DisplayName("生成报名问卷：已存在直接复用，不存在则创建默认问卷")
+    void generateReusesOrCreatesQuestionnaire() {
+        Questionnaire existing = questionnaire(5L, 10L, 1);
+        when(questionnaireMapper.selectOne(any(), eq(true))).thenReturn(existing, (Questionnaire) null);
+        doAnswer(invocation -> {
+            Questionnaire created = invocation.getArgument(0);
+            created.setId(9L);
+            return 1;
+        }).when(questionnaireMapper).insert(any(Questionnaire.class));
+
+        assertEquals(5L, service.generate(10L));
+        assertEquals(9L, service.generate(10L));
+
+        verify(activityService, org.mockito.Mockito.times(2))
+                .checkManage(10L, "questionnaire:manage");
+        ArgumentCaptor<Questionnaire> captor = ArgumentCaptor.forClass(Questionnaire.class);
+        verify(questionnaireMapper).insert(captor.capture());
+        assertEquals(10L, captor.getValue().getActivityId());
+        assertEquals(1, captor.getValue().getStatus());
+        assertTrue(captor.getValue().getQuestions().contains("是否参加"));
+    }
+
+    @Test
+    @DisplayName("截止问卷会校验管理权限并改为已截止")
+    void closeUpdatesStatus() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+
+        service.close(1L);
+
+        verify(activityService).checkManage(10L, "questionnaire:manage");
+        assertEquals(2, q.getStatus());
+        verify(questionnaireMapper).updateById(q);
+    }
+
+    @Test
+    @DisplayName("按活动查询问卷会校验访问权限并映射 VO")
+    void listByActivityMapsQuestionnaires() {
+        when(questionnaireMapper.selectList(any())).thenReturn(List.of(questionnaire(1L, 10L, 1)));
+
+        List<QuestionnaireVO> list = service.listByActivity(10L);
+
+        verify(activityService).checkAccess(10L);
+        assertEquals(1, list.size());
+        assertEquals("测试问卷", list.get(0).getTitle());
+    }
+
+    @Test
+    @DisplayName("详情会补全活动信息、点赞数与报名状态")
+    void detailEnrichesActivityAndUserState() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTitle("元旦晚会");
+        activity.setTag("sports");
+        activity.setIntroduction("活动介绍");
+        activity.setStartTime(LocalDateTime.now().plusDays(1));
+        activity.setEndTime(LocalDateTime.now().plusDays(1).plusHours(2));
+        activity.setLocation("操场");
+        when(activityService.getById(10L)).thenReturn(activity);
+        QuestionnaireLike like = new QuestionnaireLike();
+        like.setQuestionnaireId(1L);
+        like.setUserId(2L);
+        when(likeMapper.selectList(any())).thenReturn(List.of(like), List.of(like));
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(1L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+
+        QuestionnaireVO vo = service.detail(1L);
+
+        assertEquals("元旦晚会", vo.getActivityTitle());
+        assertEquals("运动", vo.getActivityTagName());
+        assertEquals("活动介绍", vo.getIntroduction());
+        assertEquals("操场", vo.getLocation());
+        assertEquals(1, vo.getLikeCount());
+        assertTrue(vo.getLiked());
+        assertTrue(vo.getRegistered());
+    }
+
+    @Test
+    @DisplayName("报名明细会按状态过滤并映射字段")
+    void listResponsesMapsFields() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setId(3L);
+        response.setQuestionnaireId(1L);
+        response.setRespondentId(2L);
+        response.setRespondentName("张三");
+        response.setAnswer("{\"q1\":\"A\"}");
+        response.setStatus(1);
+        response.setSubmitTime(LocalDateTime.now());
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+
+        List<QuestionnaireResponseVO> list = service.listResponses(1L, 1);
+
+        verify(activityService).checkManage(10L, "questionnaire:manage");
+        assertEquals(1, list.size());
+        assertEquals("张三", list.get(0).getRespondentName());
+        assertEquals(1, list.get(0).getStatus());
+    }
+
+    @Test
+    @DisplayName("统计按状态分组，并按日期升序生成时间线")
+    void statisticsAggregatesResponses() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        LocalDateTime today = LocalDateTime.now();
+        QuestionnaireResponse first = new QuestionnaireResponse();
+        first.setStatus(1);
+        first.setSubmitTime(today);
+        QuestionnaireResponse second = new QuestionnaireResponse();
+        second.setStatus(2);
+        second.setSubmitTime(today);
+        QuestionnaireResponse third = new QuestionnaireResponse();
+        third.setStatus(null);
+        third.setSubmitTime(today.minusDays(1));
+        when(responseMapper.selectList(any())).thenReturn(List.of(first, second, third));
+
+        ResponseStatisticsVO vo = service.statistics(1L);
+
+        assertEquals(3L, vo.getTotal().longValue());
+        assertEquals(2L, vo.getByStatus().get(1).longValue());
+        assertEquals(1L, vo.getByStatus().get(2).longValue());
+        assertEquals(2, vo.getTimeline().size());
+        assertEquals(today.minusDays(1).toLocalDate().toString(), vo.getTimeline().get(0).get("date"));
+    }
+
+    @Test
+    @DisplayName("反馈问卷已存在时恢复发布，不存在时创建默认模板")
+    void ensureFeedbackQuestionnaireCreatesOrReopens() {
+        Questionnaire existing = questionnaire(5L, 10L, 0);
+        existing.setType(2);
+        when(questionnaireMapper.selectOne(any(), eq(true))).thenReturn(existing, (Questionnaire) null);
+        doAnswer(invocation -> {
+            Questionnaire created = invocation.getArgument(0);
+            created.setId(9L);
+            return 1;
+        }).when(questionnaireMapper).insert(any(Questionnaire.class));
+
+        assertEquals(5L, service.ensureFeedbackQuestionnaire(10L));
+        assertEquals(1, existing.getStatus());
+        verify(questionnaireMapper).updateById(existing);
+        assertEquals(9L, service.ensureFeedbackQuestionnaire(10L));
+        ArgumentCaptor<Questionnaire> captor = ArgumentCaptor.forClass(Questionnaire.class);
+        verify(questionnaireMapper).insert(captor.capture());
+        assertEquals(2, captor.getValue().getType());
+        assertEquals(1, captor.getValue().getStatus());
+        assertEquals("活动反馈问卷", captor.getValue().getTitle());
+    }
+
+    @Test
+    @DisplayName("我的问卷分页汇总创建人活动、报名人数与点赞状态")
+    void listMineEnrichesPage() {
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setCreatorId(CURRENT_USER_ID);
+        activity.setTitle("元旦晚会");
+        activity.setTag("sports");
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(activity));
+        Page<Questionnaire> page = new Page<>(1, 10);
+        page.setRecords(List.of(questionnaire(1L, 10L, 1)));
+        page.setTotal(1);
+        when(questionnaireMapper.selectPage(any(Page.class), any())).thenReturn(page);
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+        QuestionnaireLike like = new QuestionnaireLike();
+        like.setQuestionnaireId(1L);
+        like.setUserId(CURRENT_USER_ID);
+        when(likeMapper.selectList(any())).thenReturn(List.of(like), List.of(like));
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(1L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response), List.of(response));
+
+        PageVO<QuestionnaireVO> result = service.listMine(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        QuestionnaireVO vo = result.getRecords().get(0);
+        assertEquals("元旦晚会", vo.getActivityTitle());
+        assertEquals("运动", vo.getActivityTagName());
+        assertEquals(1, vo.getResponseCount());
+        assertEquals(1, vo.getLikeCount());
+        assertTrue(vo.getLiked());
+        assertTrue(vo.getRegistered());
+    }
+
+    @Test
+    @DisplayName("取消点赞直接删除当前用户点赞记录")
+    void unlikeDeletesLike() {
+        service.unlike(1L);
+
+        verify(likeMapper).delete(any());
+    }
+
+    @Test
+    @DisplayName("行为上报只接受 view/like，未知类型静默忽略")
+    void reportBehaviorPublishesOnlySupportedType() {
+        BehaviorReportDTO valid = new BehaviorReportDTO();
+        valid.setQuestionnaireId(1L);
+        valid.setType(UserBehaviorPublisher.TYPE_VIEW);
+        valid.setDurationSeconds(30);
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTag("sports");
+        when(activityService.getById(10L)).thenReturn(activity);
+
+        service.reportBehavior(valid);
+
+        verify(behaviorPublisher).publish(CURRENT_USER_ID, 1L, 10L, "sports",
+                UserBehaviorPublisher.TYPE_VIEW, 30);
+
+        BehaviorReportDTO invalid = new BehaviorReportDTO();
+        invalid.setQuestionnaireId(1L);
+        invalid.setType("unknown");
+        service.reportBehavior(invalid);
+        verify(behaviorPublisher, org.mockito.Mockito.times(1))
+                .publish(eq(CURRENT_USER_ID), eq(1L), eq(10L), eq("sports"),
+                        eq(UserBehaviorPublisher.TYPE_VIEW), eq(30));
+    }
+
     private Questionnaire questionnaire(Long id, Long activityId, int status) {
         Questionnaire q = new Questionnaire();
         q.setId(id);
@@ -258,3 +505,4 @@ class QuestionnaireServiceImplTest {
         return q;
     }
 }
+

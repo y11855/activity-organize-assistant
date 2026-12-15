@@ -2,14 +2,27 @@ package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.agent.ActivityAgent;
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
+import com.aiapp.activityassistant.common.mq.ActivityEventType;
 import com.aiapp.activityassistant.common.redis.RedisService;
+import com.aiapp.activityassistant.common.dto.PageQuery;
+import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.common.utils.IdempotentKeyGenerator;
 import com.aiapp.activityassistant.dto.ActivityGenerateDTO;
 import com.aiapp.activityassistant.dto.ActivitySaveDTO;
+import com.aiapp.activityassistant.dto.QuestionDraftDTO;
+import com.aiapp.activityassistant.dto.ReminderDraftDTO;
+import com.aiapp.activityassistant.dto.TaskAssignDTO;
 import com.aiapp.activityassistant.entity.Activity;
+import com.aiapp.activityassistant.entity.Material;
+import com.aiapp.activityassistant.entity.Message;
+import com.aiapp.activityassistant.entity.Questionnaire;
+import com.aiapp.activityassistant.entity.QuestionnaireResponse;
+import com.aiapp.activityassistant.entity.Reminder;
+import com.aiapp.activityassistant.entity.TaskAssignment;
 import com.aiapp.activityassistant.mapper.ActivityMapper;
 import com.aiapp.activityassistant.mapper.MaterialMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireMapper;
@@ -20,22 +33,38 @@ import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.MessageService;
 import com.aiapp.activityassistant.service.TaskService;
 import com.aiapp.activityassistant.service.UserService;
+import com.aiapp.activityassistant.vo.ActivityDraftVO;
+import com.aiapp.activityassistant.vo.ActivityVO;
+import com.aiapp.activityassistant.vo.MaterialVO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -87,6 +116,11 @@ class ActivityServiceImplTest {
                 userService, idempotentKeyGenerator, eventPublisher, activitySearchService, draftMapper);
         ReflectionTestUtils.setField(service, "baseMapper", activityMapper);
         ReflectionTestUtils.setField(service, "activityAgent", activityAgent);
+        for (Class<?> entity : List.of(Activity.class, Material.class, TaskAssignment.class,
+                Questionnaire.class, Reminder.class, QuestionnaireResponse.class, Message.class)) {
+            TableInfoHelper.initTableInfo(
+                    new MapperBuilderAssistant(new MybatisConfiguration(), ""), entity);
+        }
         UserContext.setCurrentUser(CURRENT_USER_ID, List.of("member"), List.of("activity:view"));
     }
 
@@ -221,6 +255,393 @@ class ActivityServiceImplTest {
         service.evictDetailCache(5L);
 
         verify(redisService).delete("cache:activity:detail:5");
+    }
+
+    @Test
+    @DisplayName("创建活动会保存成员、通知参与者并发布创建事件")
+    void createPersistsAndNotifiesMembers() {
+        ActivitySaveDTO dto = new ActivitySaveDTO();
+        dto.setTitle("元旦晚会");
+        dto.setTag("sports");
+        dto.setLocation("操场");
+        dto.setMemberIds(List.of(1L, 2L, 2L, 3L));
+        doAnswer(invocation -> {
+            Activity activity = invocation.getArgument(0);
+            activity.setId(99L);
+            return 1;
+        }).when(activityMapper).insert(any(Activity.class));
+
+        Long id = service.create(dto);
+
+        assertEquals(99L, id);
+        ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
+        verify(activityMapper).insert(captor.capture());
+        Activity saved = captor.getValue();
+        assertEquals("元旦晚会", saved.getTitle());
+        assertEquals("sports", saved.getTag());
+        assertEquals(CURRENT_USER_ID, saved.getCreatorId());
+        assertEquals(0, saved.getStatus());
+        assertEquals(0, saved.getDraftStatus());
+        assertTrue(saved.getMemberIds().contains("2"));
+        verify(eventPublisher).publish(eq(ActivityEventType.ACTIVITY_CREATED),
+                eq(CURRENT_USER_ID), eq(99L), eq("创建活动：元旦晚会"));
+        verify(messageService).send(eq(2L), eq("活动参与通知：元旦晚会"),
+                contains("你已参与活动「元旦晚会」"), eq(99L), eq(MessageType.ACTIVITY_JOINED));
+        verify(messageService).send(eq(3L), eq("活动参与通知：元旦晚会"),
+                contains("你已参与活动「元旦晚会」"), eq(99L), eq(MessageType.ACTIVITY_JOINED));
+        verify(messageService, never()).send(eq(CURRENT_USER_ID), anyString(), anyString(),
+                eq(99L), eq(MessageType.ACTIVITY_JOINED));
+    }
+
+    @Test
+    @DisplayName("草稿为空时抛 PRECONDITION_FAILED，有内容时返回解析结果")
+    void draftReadsContentOrRejectsEmpty() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setDraftContent(null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        BusinessException empty = assertThrows(BusinessException.class, () -> service.draft(1L));
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), empty.getCode());
+
+        activity.setDraftContent("{\"planContent\":\"策划\"}");
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setPlanContent("策划");
+        when(draftMapper.readValue("{\"planContent\":\"策划\"}", ActivityDraftVO.class)).thenReturn(draft);
+
+        assertSame(draft, service.draft(1L));
+    }
+
+    @Test
+    @DisplayName("草稿 JSON 解析失败返回 SERVER_ERROR")
+    void draftInvalidJsonThrowsServerError() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setDraftContent("bad-json");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("bad-json", ActivityDraftVO.class))
+                .thenThrow(new RuntimeException("bad json"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.draft(1L));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("待确认草稿可以编辑并同步策划内容")
+    void updateDraftSavesContentAndPlan() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setPlanContent("新的策划");
+        when(draftMapper.writeValueAsString(draft)).thenReturn("{\"planContent\":\"新的策划\"}");
+
+        service.updateDraft(1L, draft);
+
+        assertEquals("{\"planContent\":\"新的策划\"}", activity.getDraftContent());
+        assertEquals("新的策划", activity.getPlanContent());
+        verify(activityMapper).updateById(activity);
+        verify(redisService).delete("cache:activity:detail:1");
+    }
+
+    @Test
+    @DisplayName("非待确认状态不允许编辑草稿")
+    void updateDraftRejectsWrongState() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(2);
+        activity.setDraftStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateDraft(1L, new ActivityDraftVO()));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+        verify(activityMapper, never()).updateById(activity);
+    }
+
+    @Test
+    @DisplayName("确认发布会把物料、任务、问卷与提醒正式落库并更新索引")
+    void publishPersistsDraftAndIndexesActivity() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        ActivityGenerateDTO options = new ActivityGenerateDTO();
+        options.setQuestionnaire(true);
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setOptions(options);
+        MaterialVO material = new MaterialVO();
+        material.setName("横幅");
+        draft.setMaterials(List.of(material));
+        TaskAssignDTO task = new TaskAssignDTO();
+        task.setTitle("采购物资");
+        draft.setTasks(List.of(task));
+        QuestionDraftDTO question = new QuestionDraftDTO();
+        question.setTitle("是否参加");
+        draft.setQuestions(List.of(question));
+        ReminderDraftDTO reminder = new ReminderDraftDTO();
+        reminder.setTitle("活动提醒");
+        reminder.setTriggerTime(LocalDateTime.now().plusHours(1));
+        reminder.setTargetUserId(CURRENT_USER_ID);
+        draft.setReminders(List.of(reminder));
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(draft);
+        when(draftMapper.writeValueAsString(any())).thenReturn("[]");
+        when(questionnaireMapper.selectOne(any())).thenReturn(null);
+
+        service.publish(1L);
+
+        assertEquals(2, activity.getStatus());
+        assertEquals(2, activity.getDraftStatus());
+        assertNull(activity.getDraftContent());
+        verify(materialMapper).insert(any(Material.class));
+        verify(taskService).assign(task);
+        verify(questionnaireMapper).insert(any(Questionnaire.class));
+        verify(reminderMapper).insert(any(Reminder.class));
+        verify(activityMapper).updateById(activity);
+        verify(eventPublisher).publish(eq(ActivityEventType.ACTIVITY_PUBLISHED),
+                eq(CURRENT_USER_ID), eq(1L), eq("发布活动：元旦晚会"));
+        verify(activitySearchService).index(activity);
+        verify(redisService).delete("cache:activity:detail:1");
+    }
+
+    @Test
+    @DisplayName("非待确认状态不能发布")
+    void publishRejectsWrongState() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(2);
+        activity.setDraftStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.publish(1L));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+        verifyNoInteractions(materialMapper, taskService, questionnaireMapper);
+    }
+
+    @Test
+    @DisplayName("取消活动（保留记录）会截止问卷、取消提醒并移出搜索索引")
+    void cancelKeepsRecord() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStatus(0);
+        activity.setDraftContent("draft");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        Questionnaire questionnaire = new Questionnaire();
+        questionnaire.setId(5L);
+        questionnaire.setActivityId(1L);
+        questionnaire.setStatus(1);
+        Reminder reminder = new Reminder();
+        reminder.setId(6L);
+        reminder.setActivityId(1L);
+        reminder.setStatus(0);
+        when(questionnaireMapper.selectList(any())).thenReturn(List.of(questionnaire));
+        when(reminderMapper.selectList(any())).thenReturn(List.of(reminder));
+
+        service.cancel(1L, false);
+
+        assertEquals(4, activity.getStatus());
+        assertEquals(0, activity.getDraftStatus());
+        assertNull(activity.getDraftContent());
+        assertEquals(2, questionnaire.getStatus());
+        assertEquals(2, reminder.getStatus());
+        verify(questionnaireMapper).updateById(questionnaire);
+        verify(reminderMapper).updateById(reminder);
+        verify(activityMapper, never()).deleteById(any());
+        verify(activitySearchService).delete(1L);
+        verify(eventPublisher).publish(eq(ActivityEventType.ACTIVITY_CANCELLED),
+                eq(CURRENT_USER_ID), eq(1L), eq("取消活动：元旦晚会"));
+    }
+
+    @Test
+    @DisplayName("取消活动并删除记录会级联清理关联数据")
+    void cancelDeletesRecordAndRelatedData() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStatus(2);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(questionnaireMapper.selectList(any())).thenReturn(List.of());
+        when(reminderMapper.selectList(any())).thenReturn(List.of());
+
+        service.cancel(1L, true);
+
+        verify(questionnaireResponseMapper).delete(any());
+        verify(questionnaireMapper).delete(any());
+        verify(taskService).remove(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(materialMapper).delete(any());
+        verify(reminderMapper).delete(any());
+        verify(messageService).remove(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(activityMapper).deleteById(1L);
+        verify(activitySearchService).delete(1L);
+    }
+
+    @Test
+    @DisplayName("AI 生成中的活动不允许取消")
+    void cancelRejectsGeneratingActivity() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(1);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.cancel(1L, false));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+        verifyNoInteractions(questionnaireMapper, reminderMapper, activitySearchService);
+    }
+
+    @Test
+    @DisplayName("详情缓存命中时直接返回，不查询物料和任务")
+    void detailReturnsCache() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        ActivityVO cached = new ActivityVO();
+        when(redisService.get("cache:activity:detail:1")).thenReturn(cached);
+
+        assertSame(cached, service.detail(1L));
+        verifyNoInteractions(materialMapper, taskService);
+    }
+
+    @Test
+    @DisplayName("详情缓存未命中时聚合成员的姓名、物料与任务并回填缓存")
+    void detailBuildsAndCachesVO() {
+        Activity activity = activity(1L, CURRENT_USER_ID, "[2,3]");
+        activity.setTitle("元旦晚会");
+        activity.setTag("sports");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(redisService.get("cache:activity:detail:1")).thenReturn(null);
+        com.aiapp.activityassistant.entity.User second = new com.aiapp.activityassistant.entity.User();
+        second.setId(2L);
+        second.setNickname("张三");
+        com.aiapp.activityassistant.entity.User third = new com.aiapp.activityassistant.entity.User();
+        third.setId(3L);
+        third.setUsername("wangwu");
+        when(userService.listByIds(any())).thenReturn(List.of(second, third));
+        Material material = new Material();
+        material.setId(1L);
+        material.setName("横幅");
+        when(materialMapper.selectList(any())).thenReturn(List.of(material));
+        TaskAssignment task = new TaskAssignment();
+        task.setId(2L);
+        task.setTitle("采购");
+        when(taskService.listByActivity(1L)).thenReturn(List.of(task));
+
+        ActivityVO vo = service.detail(1L);
+
+        assertEquals("元旦晚会", vo.getTitle());
+        assertEquals("运动", vo.getTagName());
+        assertEquals(List.of("张三", "wangwu"), vo.getMemberNames());
+        assertEquals(1, vo.getMaterials().size());
+        assertEquals(1, vo.getTasks().size());
+        verify(redisService).set("cache:activity:detail:1", vo, Duration.ofMinutes(2));
+    }
+
+    @Test
+    @DisplayName("我的活动分页返回当前用户创建的活动并映射标签")
+    void listMineMapsPage() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTag("sports");
+        Page<Activity> page = new Page<>(1, 10);
+        page.setRecords(List.of(activity));
+        page.setTotal(1);
+        when(activityMapper.selectPage(any(Page.class), any())).thenReturn(page);
+
+        PageVO<ActivityVO> result = service.listMine(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals("运动", result.getRecords().get(0).getTagName());
+    }
+
+    @Test
+    @DisplayName("我的参与按成员 JSON 过滤并在内存中分页")
+    void listParticipatedFiltersByMemberIds() {
+        Activity joined = activity(1L, 2L, "[1,2]");
+        joined.setTag("sports");
+        Activity other = activity(2L, 3L, "[4]");
+        when(activityMapper.selectList(any())).thenReturn(List.of(joined, other));
+        com.aiapp.activityassistant.entity.User user = new com.aiapp.activityassistant.entity.User();
+        user.setId(1L);
+        user.setNickname("张三");
+        when(userService.listByIds(any())).thenReturn(List.of(user));
+
+        PageVO<ActivityVO> result = service.listParticipated(new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals(1L, result.getRecords().get(0).getId());
+        assertEquals("运动", result.getRecords().get(0).getTagName());
+        assertEquals(List.of("张三"), result.getRecords().get(0).getMemberNames());
+    }
+
+    @Test
+    @DisplayName("确认任务按负责人分组发送通知并记录已通知")
+    void confirmTasksNotifiesAssignees() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStatus(2);
+        activity.setTasksNotified(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        TaskAssignment first = new TaskAssignment();
+        first.setId(1L);
+        first.setAssigneeId(2L);
+        first.setTitle("采购");
+        first.setDeadline(LocalDateTime.now().plusHours(1));
+        first.setDescription("提前联系商家");
+        TaskAssignment second = new TaskAssignment();
+        second.setId(2L);
+        second.setAssigneeId(2L);
+        second.setTitle("宣传");
+        TaskAssignment third = new TaskAssignment();
+        third.setId(3L);
+        third.setAssigneeId(3L);
+        third.setTitle("场地");
+        when(taskService.listByActivity(1L)).thenReturn(List.of(first, second, third));
+
+        int notified = service.confirmTasks(1L);
+
+        assertEquals(2, notified);
+        assertEquals(1, activity.getTasksNotified());
+        verify(messageService).send(eq(2L), eq("活动任务通知：元旦晚会"),
+                contains("2 项任务"), eq(1L), eq(MessageType.TASK_ASSIGNED));
+        verify(messageService).send(eq(3L), eq("活动任务通知：元旦晚会"),
+                contains("1 项任务"), eq(1L), eq(MessageType.TASK_ASSIGNED));
+        verify(activityMapper).updateById(activity);
+        verify(redisService).delete("cache:activity:detail:1");
+    }
+
+    @Test
+    @DisplayName("确认任务拒绝空任务和全部未指定负责人的任务")
+    void confirmTasksRejectsEmptyOrUnassigned() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(2);
+        activity.setTasksNotified(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(taskService.listByActivity(1L)).thenReturn(List.of(), List.of(new TaskAssignment()));
+
+        BusinessException empty = assertThrows(BusinessException.class, () -> service.confirmTasks(1L));
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), empty.getCode());
+        BusinessException unassigned = assertThrows(BusinessException.class, () -> service.confirmTasks(1L));
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), unassigned.getCode());
+        verifyNoInteractions(messageService);
+    }
+
+    @Test
+    @DisplayName("确认任务拒绝未发布和已通知过的活动")
+    void confirmTasksRejectsUnpublishedOrAlreadyNotified() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException unpublished = assertThrows(BusinessException.class,
+                () -> service.confirmTasks(1L));
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), unpublished.getCode());
+
+        activity.setStatus(2);
+        activity.setTasksNotified(1);
+        BusinessException notified = assertThrows(BusinessException.class,
+                () -> service.confirmTasks(1L));
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), notified.getCode());
+        verifyNoInteractions(taskService, messageService);
     }
 
     private Activity activity(Long id, Long creatorId, String memberIds) {
