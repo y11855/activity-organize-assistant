@@ -62,3 +62,8 @@ backend/db/dump-local.sql
 
 # ===== 本地部署脚本与打包产物（含明文环境变量，禁止入库）=====
 /deploy/
+
+# 本地导出的镜像与离线交付包：体积过大，不纳入版本库
+dist-images/
+activity-assistant-offline.zip
+*.tar
