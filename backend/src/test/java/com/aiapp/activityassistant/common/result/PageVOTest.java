@@ -6,11 +6,10 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 单元测试：分页响应默认值、工厂与游标字段。
+ * 单元测试：分页响应默认值与静态工厂。
  */
 class PageVOTest {
 
@@ -23,7 +22,6 @@ class PageVOTest {
         assertEquals(0, page.getTotal());
         assertEquals(1, page.getPage());
         assertEquals(10, page.getSize());
-        assertNull(page.getSearchAfter());
     }
 
     @Test
@@ -38,7 +36,5 @@ class PageVOTest {
 
         PageVO<String> nonEmpty = PageVO.of(List.of("a"), 1L, 1L, 10L);
         assertEquals(List.of("a"), nonEmpty.getRecords());
-        nonEmpty.setSearchAfter("cursor-1");
-        assertEquals("cursor-1", nonEmpty.getSearchAfter());
     }
 }
