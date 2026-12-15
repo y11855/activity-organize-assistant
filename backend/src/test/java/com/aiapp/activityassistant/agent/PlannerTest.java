@@ -4,6 +4,8 @@ import com.aiapp.activityassistant.ai.AiProvider;
 import com.aiapp.activityassistant.ai.AiProviderRouter;
 import com.aiapp.activityassistant.dto.ActivityGenerateDTO;
 import com.aiapp.activityassistant.entity.Activity;
+import com.aiapp.activityassistant.entity.ActivityEventLog;
+import com.aiapp.activityassistant.entity.QuestionnaireResponse;
 import com.aiapp.activityassistant.entity.User;
 import com.aiapp.activityassistant.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -187,6 +189,62 @@ class PlannerTest {
         String review = planner.review(activity, List.of(), List.of());
 
         assertEquals("（复盘生成失败，请手动填写）", review);
+    }
+
+    @Test
+    @DisplayName("兼容旧调用：默认勾选全部生成项并生成提醒")
+    void planWithoutOptionsSelectsAll() {
+        Activity activity = activity();
+        activity.setStartTime(LocalDateTime.now().plusDays(2));
+        User creator = new User();
+        creator.setId(1L);
+        creator.setNickname("管理员");
+        when(userService.getById(1L)).thenReturn(creator);
+        when(aiProviderRouter.choose()).thenReturn(aiProvider);
+        when(aiProvider.chat(anyString(), anyString()))
+                .thenReturn("{\"planContent\":\"全量策划\",\"introduction\":\"全量介绍\"}");
+
+        PlannerResult result = planner.plan(activity);
+
+        assertEquals("全量策划", result.getPlanContent());
+        assertEquals("全量介绍", result.getIntroduction());
+        assertFalse(result.getReminders().isEmpty());
+    }
+
+    @Test
+    @DisplayName("复盘会纳入反馈与全部类型的事件记录")
+    void reviewIncludesFeedbackAndEventLogs() {
+        Activity activity = activity();
+        activity.setPlanContent("原策划");
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setRespondentName("张三");
+        response.setAnswer("非常满意");
+        ActivityEventLog keyNode = eventLog(2, "关键节点");
+        ActivityEventLog issue = eventLog(3, "出现问题");
+        ActivityEventLog highlight = eventLog(4, "现场亮点");
+        ActivityEventLog normal = eventLog(1, "普通记录");
+        when(aiProviderRouter.choose()).thenReturn(aiProvider);
+        when(aiProvider.chat(anyString(), anyString())).thenReturn("{\"summary\":\"顺利完成\"}");
+
+        String review = planner.review(activity, List.of(response),
+                List.of(keyNode, issue, highlight, normal));
+
+        assertEquals("{\"summary\":\"顺利完成\"}", review);
+        ArgumentCaptor<String> promptCaptor = ArgumentCaptor.forClass(String.class);
+        verify(aiProvider).chat(anyString(), promptCaptor.capture());
+        String prompt = promptCaptor.getValue();
+        assertTrue(prompt.contains("张三：非常满意"));
+        assertTrue(prompt.contains("关键节点"));
+        assertTrue(prompt.contains("现场亮点"));
+        assertTrue(prompt.contains("出现问题"));
+    }
+
+    private ActivityEventLog eventLog(int type, String content) {
+        ActivityEventLog log = new ActivityEventLog();
+        log.setEventType(type);
+        log.setContent(content);
+        log.setOccurredAt(LocalDateTime.now());
+        return log;
     }
 
     private Activity activity() {

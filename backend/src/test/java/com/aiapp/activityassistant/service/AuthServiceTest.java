@@ -2,6 +2,7 @@ package com.aiapp.activityassistant.service;
 
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.dto.EmailLoginDTO;
 import com.aiapp.activityassistant.dto.LoginDTO;
 import com.aiapp.activityassistant.dto.RegisterDTO;
 import com.aiapp.activityassistant.dto.ResetPasswordByEmailDTO;
@@ -209,6 +210,108 @@ class AuthServiceTest {
         authService.logout("token");
 
         verify(tokenService).revoke("token");
+    }
+
+    @Test
+    @DisplayName("邮箱验证码登录校验验证码后签发 token")
+    void loginByEmailCodeSuccess() {
+        EmailLoginDTO dto = new EmailLoginDTO();
+        dto.setEmail("admin@example.com");
+        dto.setCode("123456");
+        User user = user(1L, "admin", PASSWORD_HASH, 1);
+        user.setEmail("admin@example.com");
+        when(userService.getByEmail("admin@example.com")).thenReturn(user);
+        when(tokenService.issue(1L)).thenReturn("token-email");
+        when(rbacService.listRoleCodes(1L)).thenReturn(List.of("member"));
+        when(rbacService.listRoleNames(1L)).thenReturn(List.of("普通成员"));
+        when(rbacService.listPermissionCodes(1L)).thenReturn(List.of("activity:view"));
+
+        LoginVO vo = authService.loginByEmailCode(dto);
+
+        verify(emailCodeService).verify("admin@example.com", "123456");
+        assertEquals("token-email", vo.getToken());
+    }
+
+    @Test
+    @DisplayName("邮箱未绑定或账号禁用时拒绝邮箱登录")
+    void loginByEmailCodeRejectsUnavailableAccount() {
+        EmailLoginDTO unbound = new EmailLoginDTO();
+        unbound.setEmail("none@example.com");
+        when(userService.getByEmail("none@example.com")).thenReturn(null);
+        assertEquals(ResultCode.EMAIL_NOT_BOUND.getCode(),
+                assertThrows(BusinessException.class, () -> authService.loginByEmailCode(unbound)).getCode());
+
+        EmailLoginDTO disabled = new EmailLoginDTO();
+        disabled.setEmail("disabled@example.com");
+        when(userService.getByEmail("disabled@example.com"))
+                .thenReturn(user(2L, "disabled", PASSWORD_HASH, 0));
+        assertEquals(ResultCode.FORBIDDEN.getCode(),
+                assertThrows(BusinessException.class, () -> authService.loginByEmailCode(disabled)).getCode());
+        verifyNoInteractions(emailCodeService);
+    }
+
+    @Test
+    @DisplayName("绑定邮箱验证码拒绝占用他人邮箱")
+    void sendBindCodeRejectsOccupiedEmail() {
+        User other = user(2L, "other", PASSWORD_HASH, 1);
+        when(userService.getByEmail("other@example.com")).thenReturn(other);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.sendBindCode(1L, "other@example.com"));
+
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+        verify(emailCodeService, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("发送绑定邮箱验证码成功并校验当前账号")
+    void sendBindCodeSendsMail() {
+        User current = user(1L, "admin", PASSWORD_HASH, 1);
+        when(userService.getByEmail("new@example.com")).thenReturn(null);
+        when(userService.getById(1L)).thenReturn(current);
+
+        authService.sendBindCode(1L, "new@example.com");
+
+        verify(emailCodeService).send("new@example.com");
+    }
+
+    @Test
+    @DisplayName("绑定邮箱成功后写入账号并返回登录信息")
+    void bindEmailUpdatesUser() {
+        User current = user(1L, "admin", PASSWORD_HASH, 1);
+        when(userService.getById(1L)).thenReturn(current);
+        when(rbacService.listRoleCodes(1L)).thenReturn(List.of("member"));
+        when(rbacService.listRoleNames(1L)).thenReturn(List.of("普通成员"));
+        when(rbacService.listPermissionCodes(1L)).thenReturn(List.of("activity:view"));
+        EmailLoginDTO dto = new EmailLoginDTO();
+        dto.setEmail("new@example.com");
+        dto.setCode("123456");
+
+        LoginVO vo = authService.bindEmail(1L, dto);
+
+        verify(emailCodeService).verify("new@example.com", "123456");
+        verify(userService).updateById(current);
+        assertEquals("new@example.com", current.getEmail());
+        assertEquals("new@example.com", vo.getEmail());
+    }
+
+    @Test
+    @DisplayName("忘记密码验证码发送委托邮件服务")
+    void sendResetCodeSendsMail() {
+        User user = user(1L, "admin", PASSWORD_HASH, 1);
+        when(userService.getByEmail("admin@example.com")).thenReturn(user);
+
+        authService.sendResetCode("admin@example.com", "1.2.3.4");
+
+        verify(emailCodeService).checkIpLimit("reset", "1.2.3.4");
+        verify(emailCodeService).sendReset("admin@example.com");
+    }
+
+    @Test
+    @DisplayName("解析 token 委托 TokenService")
+    void resolveUserIdDelegates() {
+        when(tokenService.resolveUserId("t")).thenReturn(2L);
+        assertEquals(2L, authService.resolveUserId("t"));
     }
 
     private LoginDTO loginDto(String username, String password) {

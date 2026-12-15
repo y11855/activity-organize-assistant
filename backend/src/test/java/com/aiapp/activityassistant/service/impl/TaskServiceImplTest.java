@@ -1,10 +1,12 @@
 package com.aiapp.activityassistant.service.impl;
 
 import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.dto.PageQuery;
 import com.aiapp.activityassistant.common.enums.MessageType;
 import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
 import com.aiapp.activityassistant.common.mq.ActivityEventType;
+import com.aiapp.activityassistant.common.result.PageVO;
 import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.dto.TaskAssignDTO;
 import com.aiapp.activityassistant.entity.Activity;
@@ -12,6 +14,11 @@ import com.aiapp.activityassistant.entity.TaskAssignment;
 import com.aiapp.activityassistant.mapper.TaskAssignmentMapper;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.MessageService;
+import com.aiapp.activityassistant.vo.MyTaskVO;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,6 +69,8 @@ class TaskServiceImplTest {
         service = new TaskServiceImpl(eventPublisher, messageService);
         ReflectionTestUtils.setField(service, "baseMapper", taskAssignmentMapper);
         ReflectionTestUtils.setField(service, "activityService", activityService);
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), TaskAssignment.class);
         UserContext.setCurrentUser(CURRENT_USER_ID, List.of("leader"), List.of("task:view"));
     }
 
@@ -228,6 +237,27 @@ class TaskServiceImplTest {
         List<TaskAssignment> list = service.listByActivity(10L);
 
         assertEquals(List.of(task), list);
+    }
+
+    @Test
+    @DisplayName("我的任务分页按负责人查询并补活动标题")
+    void listMineEnrichesActivityTitle() {
+        TaskAssignment task = task(1L, 10L, CURRENT_USER_ID);
+        Page<TaskAssignment> page = new Page<>(1, 10);
+        page.setRecords(List.of(task));
+        page.setTotal(1);
+        when(taskAssignmentMapper.selectPage(any(Page.class), any())).thenReturn(page);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTitle("元旦晚会");
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+
+        PageVO<MyTaskVO> result = service.listMine(0, new PageQuery());
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals("元旦晚会", result.getRecords().get(0).getActivityTitle());
+        assertEquals("测试任务", result.getRecords().get(0).getTitle());
+        verify(taskAssignmentMapper).selectPage(any(Page.class), any());
     }
 
     private TaskAssignment task(Long id, Long activityId, Long assigneeId) {

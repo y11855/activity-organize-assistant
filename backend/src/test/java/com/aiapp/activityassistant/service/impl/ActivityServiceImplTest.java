@@ -23,6 +23,7 @@ import com.aiapp.activityassistant.entity.Questionnaire;
 import com.aiapp.activityassistant.entity.QuestionnaireResponse;
 import com.aiapp.activityassistant.entity.Reminder;
 import com.aiapp.activityassistant.entity.TaskAssignment;
+import com.aiapp.activityassistant.entity.User;
 import com.aiapp.activityassistant.mapper.ActivityMapper;
 import com.aiapp.activityassistant.mapper.MaterialMapper;
 import com.aiapp.activityassistant.mapper.QuestionnaireMapper;
@@ -53,6 +54,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -642,6 +644,77 @@ class ActivityServiceImplTest {
                 () -> service.confirmTasks(1L));
         assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), notified.getCode());
         verifyNoInteractions(taskService, messageService);
+    }
+
+    @Test
+    @DisplayName("发布时未提供提醒会按活动开始时间创建默认提醒")
+    void publishCreatesDefaultReminder() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStartTime(LocalDateTime.now().plusDays(2));
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class))
+                .thenReturn(new ActivityDraftVO());
+        User creator = new User();
+        creator.setId(CURRENT_USER_ID);
+        creator.setUsername("admin");
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(creator);
+
+        service.publish(1L);
+
+        ArgumentCaptor<Reminder> captor = ArgumentCaptor.forClass(Reminder.class);
+        verify(reminderMapper).insert(captor.capture());
+        Reminder reminder = captor.getValue();
+        assertEquals("活动提醒：元旦晚会", reminder.getTitle());
+        assertEquals(CURRENT_USER_ID, reminder.getTargetUserId());
+        assertEquals("admin", reminder.getTargetUserName());
+        assertEquals(0, reminder.getStatus());
+    }
+
+    @Test
+    @DisplayName("生成接口按活动状态返回对应错误并覆盖状态标签分支")
+    void generateRejectsAllUnsupportedStatuses() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        for (Integer status : Arrays.asList(null, 0, 1, 2, 3, 4, 5, 9)) {
+            activity.setStatus(status);
+            BusinessException exception = assertThrows(BusinessException.class,
+                    () -> service.generate(1L, new ActivityGenerateDTO()));
+            if (status != null && (status == 0 || status == 5)) {
+                assertEquals(ResultCode.PARAM_ERROR.getCode(), exception.getCode());
+            } else {
+                assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+            }
+        }
+        verifyNoInteractions(activityAgent);
+    }
+
+    @Test
+    @DisplayName("成员 JSON 异常时成员列表只保留创建人")
+    void listMemberIdsToleratesMalformedJson() {
+        Activity activity = activity(1L, CURRENT_USER_ID, "[bad");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        assertEquals(List.of(CURRENT_USER_ID), service.listMemberIds(1L));
+    }
+
+    @Test
+    @DisplayName("草稿序列化失败返回 SERVER_ERROR")
+    void updateDraftSerializationFailure() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.writeValueAsString(any())).thenThrow(new RuntimeException("bad"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateDraft(1L, new ActivityDraftVO()));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
     }
 
     private Activity activity(Long id, Long creatorId, String memberIds) {
