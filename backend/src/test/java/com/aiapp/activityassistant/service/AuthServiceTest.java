@@ -1,0 +1,232 @@
+package com.aiapp.activityassistant.service;
+
+import com.aiapp.activityassistant.common.exception.BusinessException;
+import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.dto.LoginDTO;
+import com.aiapp.activityassistant.dto.RegisterDTO;
+import com.aiapp.activityassistant.dto.ResetPasswordByEmailDTO;
+import com.aiapp.activityassistant.entity.User;
+import com.aiapp.activityassistant.vo.LoginVO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 单元测试：登录、注册、验证码发送与重置密码等认证分支。
+ */
+@ExtendWith(MockitoExtension.class)
+class AuthServiceTest {
+
+    /** init.sql 中 admin/123456 使用的 BCrypt 哈希 */
+    private static final String PASSWORD_HASH =
+            "$2a$10$2GpwFmBnAa9WCxIvp0otQesHl39jYCAMG9YlYiuAezvH7R./dsw8a";
+
+    @Mock
+    private UserService userService;
+    @Mock
+    private LoginCryptoService loginCryptoService;
+    @Mock
+    private TokenService tokenService;
+    @Mock
+    private RbacService rbacService;
+    @Mock
+    private CaptchaService captchaService;
+    @Mock
+    private EmailCodeService emailCodeService;
+
+    private AuthService authService;
+
+    @BeforeEach
+    void setUp() {
+        authService = new AuthService(userService, loginCryptoService, tokenService,
+                rbacService, captchaService, emailCodeService);
+    }
+
+    @Test
+    @DisplayName("密码登录成功后签发 token 并组装角色权限")
+    void loginSuccessReturnsTokenAndPermissions() {
+        LoginDTO dto = new LoginDTO();
+        dto.setUsername("admin");
+        dto.setPassword("cipher");
+        dto.setCaptchaKey("k1");
+        dto.setCaptchaCode("abcd");
+
+        User user = user(1L, "admin", PASSWORD_HASH, 1);
+        when(loginCryptoService.decrypt("cipher")).thenReturn("123456");
+        when(userService.getByUsername("admin")).thenReturn(user);
+        when(tokenService.issue(1L)).thenReturn("token-1");
+        when(rbacService.listRoleCodes(1L)).thenReturn(List.of("admin"));
+        when(rbacService.listRoleNames(1L)).thenReturn(List.of("系统管理员"));
+        when(rbacService.listPermissionCodes(1L)).thenReturn(List.of("activity:view", "log:view"));
+
+        LoginVO vo = authService.login(dto);
+
+        verify(captchaService).verifyImageCaptcha("k1", "abcd");
+        assertEquals("token-1", vo.getToken());
+        assertEquals(1L, vo.getId());
+        assertEquals("admin", vo.getUsername());
+        assertEquals(List.of("admin"), vo.getRoles());
+        assertEquals(List.of("系统管理员"), vo.getRoleNames());
+        assertEquals(List.of("activity:view", "log:view"), vo.getPermissions());
+    }
+
+    @Test
+    @DisplayName("密码错误统一返回用户名或密码错误")
+    void loginWrongPasswordIsRejected() {
+        LoginDTO dto = loginDto("admin", "wrong-cipher");
+        when(loginCryptoService.decrypt("wrong-cipher")).thenReturn("wrong-password");
+        when(userService.getByUsername("admin")).thenReturn(user(1L, "admin", PASSWORD_HASH, 1));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.login(dto));
+
+        assertEquals(ResultCode.LOGIN_FAILED.getCode(), exception.getCode());
+        verify(tokenService, never()).issue(anyLong());
+    }
+
+    @Test
+    @DisplayName("禁用账号即使密码正确也拒绝登录")
+    void loginDisabledAccountIsRejected() {
+        LoginDTO dto = loginDto("admin", "cipher");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("123456");
+        when(userService.getByUsername("admin")).thenReturn(user(1L, "admin", PASSWORD_HASH, 0));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.login(dto));
+
+        assertEquals(ResultCode.FORBIDDEN.getCode(), exception.getCode());
+        verifyNoInteractions(tokenService);
+    }
+
+    @Test
+    @DisplayName("注册成功后写入用户、授予默认角色并签发 token")
+    void registerSuccessCreatesUserAndIssuesToken() {
+        RegisterDTO dto = new RegisterDTO();
+        dto.setUsername(" newuser ");
+        dto.setPassword("cipher");
+        dto.setNickname(" 新用户 ");
+        dto.setEmail(null);
+
+        when(loginCryptoService.decrypt("cipher")).thenReturn("abc12345");
+        when(userService.getByUsername("newuser")).thenReturn(null);
+        when(userService.save(any(User.class))).thenAnswer(invocation -> {
+            User saved = invocation.getArgument(0);
+            saved.setId(9L);
+            return true;
+        });
+        when(tokenService.issue(9L)).thenReturn("new-token");
+        when(rbacService.listRoleCodes(9L)).thenReturn(List.of("member"));
+        when(rbacService.listRoleNames(9L)).thenReturn(List.of("普通成员"));
+        when(rbacService.listPermissionCodes(9L)).thenReturn(List.of("activity:view"));
+
+        LoginVO vo = authService.register(dto);
+
+        verify(rbacService).addUserRoleByCode(9L, "member");
+        assertEquals("new-token", vo.getToken());
+        assertEquals("newuser", vo.getUsername());
+        assertEquals("新用户", vo.getNickname());
+        assertEquals(List.of("member"), vo.getRoles());
+    }
+
+    @Test
+    @DisplayName("注册时用户名已存在会返回重复错误")
+    void registerDuplicateUsernameIsRejected() {
+        RegisterDTO dto = new RegisterDTO();
+        dto.setUsername("admin");
+        dto.setPassword("cipher");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("abc12345");
+        when(userService.getByUsername("admin")).thenReturn(user(1L, "admin", PASSWORD_HASH, 1));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.register(dto));
+
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+        verify(userService, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("邮箱未绑定账号时发送登录验证码静默成功")
+    void sendLoginCodeSkipsUnknownEmail() {
+        when(userService.getByEmail("none@example.com")).thenReturn(null);
+
+        authService.sendLoginCode("none@example.com", "127.0.0.1");
+
+        verify(emailCodeService).checkIpLimit("login", "127.0.0.1");
+        verify(emailCodeService, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("重置密码会校验验证码、更新密码并吊销全部 token")
+    void resetPasswordUpdatesHashAndRevokesTokens() {
+        ResetPasswordByEmailDTO dto = new ResetPasswordByEmailDTO();
+        dto.setEmail("admin@example.com");
+        dto.setCode("123456");
+        dto.setPassword("cipher");
+
+        User user = user(1L, "admin", PASSWORD_HASH, 1);
+        when(userService.getByEmail("admin@example.com")).thenReturn(user);
+        when(loginCryptoService.decrypt("cipher")).thenReturn("newPass123");
+
+        authService.resetPasswordByEmailCode(dto);
+
+        verify(emailCodeService).verifyReset("admin@example.com", "123456");
+        verify(userService).updateById(user);
+        verify(tokenService).revokeAll(1L);
+        assertTrue(user.getPassword().startsWith("$2"));
+        assertNotNull(user.getPassword());
+    }
+
+    @Test
+    @DisplayName("当前用户不存在时抛未授权异常")
+    void currentUserMissingIsUnauthorized() {
+        when(userService.getById(99L)).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.currentUser(99L));
+
+        assertEquals(ResultCode.UNAUTHORIZED.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("登出委托 TokenService 吊销 token")
+    void logoutRevokesToken() {
+        authService.logout("token");
+
+        verify(tokenService).revoke("token");
+    }
+
+    private LoginDTO loginDto(String username, String password) {
+        LoginDTO dto = new LoginDTO();
+        dto.setUsername(username);
+        dto.setPassword(password);
+        dto.setCaptchaKey("k");
+        dto.setCaptchaCode("code");
+        return dto;
+    }
+
+    private User user(Long id, String username, String passwordHash, int status) {
+        User user = new User();
+        user.setId(id);
+        user.setUsername(username);
+        user.setPassword(passwordHash);
+        user.setNickname(username);
+        user.setStatus(status);
+        return user;
+    }
+}
