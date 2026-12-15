@@ -15,11 +15,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -226,5 +229,16 @@ class GlobalSearchServiceImplTest {
 
         verify(globalSearchMapper).countActivities("夜跑", USER_ID, false, false);
         verify(globalSearchMapper).searchActivities("夜跑", USER_ID, false, false, 0L, 10);
+    }
+
+    @Test
+    void statusLabelsCoverAllValuesAndUnknownFallback() {
+        List<Integer> statuses = Arrays.asList(null, 0, 1, 2, 3, 4, 5, 9);
+        for (Integer status : statuses) {
+            assertNotNull(ReflectionTestUtils.invokeMethod(service, "activityStatusLabel", status));
+            assertNotNull(ReflectionTestUtils.invokeMethod(service, "questionnaireStatusLabel", status));
+            assertNotNull(ReflectionTestUtils.invokeMethod(service, "taskStatusLabel", status));
+            assertNotNull(ReflectionTestUtils.invokeMethod(service, "reminderStatusLabel", status));
+        }
     }
 }

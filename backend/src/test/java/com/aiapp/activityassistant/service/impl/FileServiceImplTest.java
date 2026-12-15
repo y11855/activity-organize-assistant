@@ -33,6 +33,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -357,6 +358,78 @@ class FileServiceImplTest {
         BusinessException exception = assertThrows(BusinessException.class,
                 () -> service.requireFile(99L));
         assertEquals(ResultCode.NOT_FOUND.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("初始化分片会话拒绝非法扩展名和超过上限的文件")
+    void initChunkRejectsInvalidExtensionAndOversizeFile() {
+        BusinessException ext = assertThrows(BusinessException.class,
+                () -> service.initChunk(chunkDto(11L, "bad.exe")));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), ext.getCode());
+        BusinessException size = assertThrows(BusinessException.class,
+                () -> service.initChunk(chunkDto(10001L, "data.png")));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), size.getCode());
+        verify(activityService, times(2)).checkAccess(ACTIVITY_ID);
+    }
+
+    @Test
+    @DisplayName("读取分片失败返回 SERVER_ERROR")
+    void uploadChunkReadFailureReturnsServerError() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        byte[] part0 = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
+        MultipartFile chunk = org.mockito.Mockito.mock(MultipartFile.class);
+        when(chunk.isEmpty()).thenReturn(false);
+        when(chunk.getBytes()).thenThrow(new IOException("read failed"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.uploadChunk(init.getUploadId(), 0, sha256(part0), chunk));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("合并时发现伪造文件头会删除目标文件并拒绝建记录")
+    void mergeRejectsSpoofedFileSignature() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        String uploadId = init.getUploadId();
+        byte[] fake = "hello world".getBytes(StandardCharsets.UTF_8);
+        byte[] part0 = java.util.Arrays.copyOfRange(fake, 0, 4);
+        byte[] part1 = java.util.Arrays.copyOfRange(fake, 4, 8);
+        byte[] part2 = java.util.Arrays.copyOfRange(fake, 8, 11);
+        service.uploadChunk(uploadId, 0, sha256(part0), chunk(part0));
+        service.uploadChunk(uploadId, 1, sha256(part1), chunk(part1));
+        service.uploadChunk(uploadId, 2, sha256(part2), chunk(part2));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.merge(uploadId));
+
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), exception.getCode());
+        verify(fileMapper, never()).insert(any(ActivityFile.class));
+    }
+
+    @Test
+    @DisplayName("上传人本人可以删除自己上传的文件")
+    void uploaderCanDeleteOwnFile() {
+        ActivityFile file = activityFile(5L, CURRENT_USER_ID, "mine.txt");
+        when(fileMapper.selectById(5L)).thenReturn(file);
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+
+        service.delete(5L);
+
+        verify(fileMapper).deleteById(5L);
+    }
+
+    @Test
+    @DisplayName("上传时活动不存在则只落盘不发送成员通知")
+    void uploadWithMissingActivitySkipsNotify() {
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, null, file);
+
+        verify(fileMapper).insert(any(ActivityFile.class));
+        verifyNoInteractions(messageService);
     }
 
     private ChunkInitDTO chunkDto(Long size, String name) {

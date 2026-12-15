@@ -244,6 +244,59 @@ class QuestionnaireServiceImplTest {
     }
 
     @Test
+    @DisplayName("重复提交答卷会更新原记录并保留已报名状态")
+    void submitResponseUpdatesExistingResponse() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        q.setType(2);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        User user = new User();
+        user.setId(CURRENT_USER_ID);
+        user.setNickname("张三");
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(user);
+        QuestionnaireResponse existing = new QuestionnaireResponse();
+        existing.setQuestionnaireId(1L);
+        existing.setRespondentId(CURRENT_USER_ID);
+        existing.setAnswer("old");
+        existing.setStatus(2);
+        when(responseMapper.selectOne(any())).thenReturn(existing);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setCreatorId(1L);
+        activity.setTitle("元旦晚会");
+        when(activityService.getById(10L)).thenReturn(activity);
+        ResponseSubmitDTO dto = new ResponseSubmitDTO();
+        dto.setAnswer("new");
+
+        service.submitResponse(1L, dto);
+
+        verify(responseMapper).updateById(existing);
+        verify(responseMapper, never()).insert(any(QuestionnaireResponse.class));
+        assertEquals(1, existing.getStatus());
+        assertEquals("new", existing.getAnswer());
+        assertEquals("张三", existing.getRespondentName());
+        verify(eventPublisher).publish(eq(ActivityEventType.REGISTRATION_SUBMITTED),
+                eq(1L), eq(10L), eq("张三 报名了「元旦晚会」"));
+    }
+
+    @Test
+    @DisplayName("活动已结束后报名问卷拒绝提交")
+    void submitResponseRejectsEndedActivity() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        q.setType(1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setEndTime(LocalDateTime.now().minusMinutes(1));
+        when(activityService.getById(10L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.submitResponse(1L, new ResponseSubmitDTO()));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+        verifyNoInteractions(userService, responseMapper);
+    }
+
+    @Test
     @DisplayName("自动截止只关闭活动已结束的已发布报名问卷")
     void closeExpiredQuestionnairesClosesEndedOnes() {
         Questionnaire ended = questionnaire(1L, 10L, 1);
