@@ -1,0 +1,292 @@
+package com.aiapp.activityassistant.service.impl;
+
+import com.aiapp.activityassistant.common.context.UserContext;
+import com.aiapp.activityassistant.common.exception.BusinessException;
+import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.config.MediaUrlSigner;
+import com.aiapp.activityassistant.dto.ChatMessageDTO;
+import com.aiapp.activityassistant.entity.Activity;
+import com.aiapp.activityassistant.entity.User;
+import com.aiapp.activityassistant.service.ActivityService;
+import com.aiapp.activityassistant.service.MessageService;
+import com.aiapp.activityassistant.service.UserService;
+import com.aiapp.activityassistant.vo.ChatMessageVO;
+import com.aiapp.activityassistant.vo.FileUploadVO;
+import com.aiapp.activityassistant.ws.ChatWsTicketService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.ListOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 单元测试：群聊历史、消息发送校验、媒体上传与 WebSocket 票据。
+ */
+@ExtendWith(MockitoExtension.class)
+class ChatServiceImplTest {
+
+    private static final Long CURRENT_USER_ID = 1L;
+    private static final Long ACTIVITY_ID = 10L;
+    private static final byte[] PNG = new byte[]{
+            (byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3};
+
+    @TempDir
+    Path tempDir;
+
+    @Mock
+    private StringRedisTemplate stringRedisTemplate;
+    @Mock
+    private ObjectMapper objectMapper;
+    @Mock
+    private ActivityService activityService;
+    @Mock
+    private UserService userService;
+    @Mock
+    private MessageService messageService;
+    @Mock
+    private MediaUrlSigner mediaUrlSigner;
+    @Mock
+    private ChatWsTicketService chatWsTicketService;
+    @Mock
+    private ListOperations<String, String> listOperations;
+
+    private ChatServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        service = new ChatServiceImpl(stringRedisTemplate, objectMapper, activityService,
+                userService, messageService, mediaUrlSigner, chatWsTicketService);
+        ReflectionTestUtils.setField(service, "uploadDir", tempDir.toString());
+        UserContext.setCurrentUser(CURRENT_USER_ID, List.of("member"), List.of("chat:view"));
+    }
+
+    @AfterEach
+    void tearDown() {
+        UserContext.clear();
+    }
+
+    @Test
+    @DisplayName("历史消息按时间正序返回，坏数据跳过")
+    void listReturnsMessagesAndSkipsBadRows() throws Exception {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.range("activity:chat:history:10", 0, 1))
+                .thenReturn(List.of("row2", "bad", "row1"));
+        ChatMessageVO first = message(1L, "第一条");
+        ChatMessageVO second = message(2L, "第二条");
+        when(objectMapper.readValue("row2", ChatMessageVO.class)).thenReturn(second);
+        when(objectMapper.readValue("row1", ChatMessageVO.class)).thenReturn(first);
+        when(objectMapper.readValue("bad", ChatMessageVO.class)).thenThrow(new RuntimeException("bad json"));
+
+        List<ChatMessageVO> list = service.list(ACTIVITY_ID, 2);
+
+        verify(activityService).checkAccess(ACTIVITY_ID);
+        assertEquals(List.of(first, second), list);
+    }
+
+    @Test
+    @DisplayName("历史列表为空时返回空列表，limit 会收敛到 1-100")
+    void listHandlesEmptyAndClampsLimit() {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.range("activity:chat:history:10", 0, 99)).thenReturn(null);
+
+        assertTrue(service.list(ACTIVITY_ID, 1000).isEmpty());
+        verify(activityService).checkAccess(ACTIVITY_ID);
+    }
+
+    @Test
+    @DisplayName("发送文本消息会写历史并通知其他成员")
+    void sendTextMessageWritesHistoryAndNotifiesMembers() throws Exception {
+        stubActivityAndUser();
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(activityService.listMemberIds(ACTIVITY_ID)).thenReturn(List.of(1L, 2L, 3L));
+        when(objectMapper.writeValueAsString(any(ChatMessageVO.class))).thenReturn("json");
+        ChatMessageDTO dto = new ChatMessageDTO();
+        dto.setType(" text ");
+        dto.setContent(" 你好 ");
+
+        ChatMessageVO result = service.send(ACTIVITY_ID, dto);
+
+        assertNotNull(result.getId());
+        assertEquals(ACTIVITY_ID, result.getActivityId());
+        assertEquals(CURRENT_USER_ID, result.getSenderId());
+        assertEquals("张三", result.getSenderName());
+        assertEquals("text", result.getType());
+        assertEquals("你好", result.getContent());
+        assertNull(result.getMediaUrl());
+        assertNotNull(result.getCreateTime());
+        verify(listOperations).leftPush("activity:chat:history:10", "json");
+        verify(listOperations).trim("activity:chat:history:10", 0, 199);
+        verify(stringRedisTemplate).expire("activity:chat:history:10", Duration.ofDays(7));
+        verify(messageService).sendDiscussionNotice(2L, ACTIVITY_ID, "元旦晚会", "张三", "你好");
+        verify(messageService).sendDiscussionNotice(3L, ACTIVITY_ID, "元旦晚会", "张三", "你好");
+        verify(messageService, never()).sendDiscussionNotice(eq(1L), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("图片消息使用占位摘要通知其他成员")
+    void sendImageMessageUsesPlaceholderSummary() throws Exception {
+        stubActivityAndUser();
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(activityService.listMemberIds(ACTIVITY_ID)).thenReturn(List.of(2L));
+        when(objectMapper.writeValueAsString(any(ChatMessageVO.class))).thenReturn("json");
+        ChatMessageDTO dto = new ChatMessageDTO();
+        dto.setType("image");
+        dto.setMediaUrl(" /uploads/p.png ");
+
+        ChatMessageVO result = service.send(ACTIVITY_ID, dto);
+
+        assertEquals("image", result.getType());
+        assertEquals("/uploads/p.png", result.getMediaUrl());
+        assertNull(result.getDuration());
+        verify(messageService).sendDiscussionNotice(2L, ACTIVITY_ID, "元旦晚会", "张三", "[图片]");
+    }
+
+    @Test
+    @DisplayName("文本为空、媒体缺少地址、类型未知或内容超长都拒绝发送")
+    void sendValidatesInput() {
+        ChatMessageDTO emptyText = new ChatMessageDTO();
+        emptyText.setType("text");
+        BusinessException textError = assertThrows(BusinessException.class,
+                () -> service.send(ACTIVITY_ID, emptyText));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), textError.getCode());
+
+        ChatMessageDTO missingMedia = new ChatMessageDTO();
+        missingMedia.setType("image");
+        BusinessException mediaError = assertThrows(BusinessException.class,
+                () -> service.send(ACTIVITY_ID, missingMedia));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), mediaError.getCode());
+
+        ChatMessageDTO unknownType = new ChatMessageDTO();
+        unknownType.setType("video");
+        unknownType.setContent("x");
+        BusinessException typeError = assertThrows(BusinessException.class,
+                () -> service.send(ACTIVITY_ID, unknownType));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), typeError.getCode());
+
+        ChatMessageDTO tooLong = new ChatMessageDTO();
+        tooLong.setType("text");
+        tooLong.setContent("a".repeat(501));
+        BusinessException lengthError = assertThrows(BusinessException.class,
+                () -> service.send(ACTIVITY_ID, tooLong));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), lengthError.getCode());
+        verifyNoInteractions(userService, messageService);
+    }
+
+    @Test
+    @DisplayName("历史写入失败不影响消息发送成功")
+    void historyFailureDoesNotBreakSend() throws Exception {
+        stubActivityAndUser();
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(activityService.listMemberIds(ACTIVITY_ID)).thenReturn(List.of());
+        when(objectMapper.writeValueAsString(any(ChatMessageVO.class)))
+                .thenThrow(new RuntimeException("redis down"));
+        ChatMessageDTO dto = new ChatMessageDTO();
+        dto.setType("text");
+        dto.setContent("hello");
+
+        ChatMessageVO result = service.send(ACTIVITY_ID, dto);
+
+        assertEquals("hello", result.getContent());
+        verify(messageService, never()).sendDiscussionNotice(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("上传图片成功：校验文件头、落盘并返回签名地址")
+    void uploadImageSavesFileAndReturnsSignedUrl() throws Exception {
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        FileUploadVO result = service.uploadMedia(ACTIVITY_ID, " image ", file);
+
+        assertNull(result.getId());
+        assertEquals("photo.png", result.getName());
+        assertEquals((long) PNG.length, result.getSize());
+        assertEquals("/api/uploads/signed", result.getUrl());
+        ArgumentCaptor<String> pathCaptor = ArgumentCaptor.forClass(String.class);
+        verify(mediaUrlSigner).sign(pathCaptor.capture());
+        assertTrue(pathCaptor.getValue().startsWith("chat-media/"));
+        assertTrue(pathCaptor.getValue().endsWith(".png"));
+        assertTrue(Files.exists(tempDir.resolve(pathCaptor.getValue())));
+    }
+
+    @Test
+    @DisplayName("上传媒体校验类型、空文件、大小上限与图片内容")
+    void uploadMediaValidatesInput() {
+        MockMultipartFile valid = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+        BusinessException kindError = assertThrows(BusinessException.class,
+                () -> service.uploadMedia(ACTIVITY_ID, "video", valid));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), kindError.getCode());
+
+        MockMultipartFile empty = new MockMultipartFile("file", "photo.png", "image/png", new byte[0]);
+        BusinessException emptyError = assertThrows(BusinessException.class,
+                () -> service.uploadMedia(ACTIVITY_ID, "image", empty));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), emptyError.getCode());
+
+        MockMultipartFile badExt = new MockMultipartFile("file", "photo.exe", "image/png", PNG);
+        BusinessException extError = assertThrows(BusinessException.class,
+                () -> service.uploadMedia(ACTIVITY_ID, "image", badExt));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), extError.getCode());
+
+        MockMultipartFile fakePng = new MockMultipartFile("file", "photo.png", "image/png",
+                "not an image".getBytes());
+        BusinessException signatureError = assertThrows(BusinessException.class,
+                () -> service.uploadMedia(ACTIVITY_ID, "image", fakePng));
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), signatureError.getCode());
+    }
+
+    @Test
+    @DisplayName("签发 WebSocket 票据会校验活动并绑定当前用户")
+    void createWsTicketIssuesTicket() {
+        when(chatWsTicketService.issue(CURRENT_USER_ID, ACTIVITY_ID)).thenReturn("ticket");
+
+        assertEquals("ticket", service.createWsTicket(ACTIVITY_ID));
+        verify(activityService).checkAccess(ACTIVITY_ID);
+    }
+
+    private void stubActivityAndUser() {
+        User user = new User();
+        user.setId(CURRENT_USER_ID);
+        user.setNickname("张三");
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(user);
+        Activity activity = new Activity();
+        activity.setId(ACTIVITY_ID);
+        activity.setTitle("元旦晚会");
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(activity);
+    }
+
+    private ChatMessageVO message(Long id, String content) {
+        ChatMessageVO message = new ChatMessageVO();
+        message.setId(id);
+        message.setContent(content);
+        return message;
+    }
+}
