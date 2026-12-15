@@ -65,6 +65,7 @@ export default defineConfig(({ mode }) => {
     test: {
       environment: 'jsdom',
       include: ['src/**/*.spec.ts'],
+      setupFiles: ['./src/test/setup.ts'],
       restoreMocks: true,
       // Element Plus 组件自带 css 引入，需交给 Vite 处理而不是被 Node 直接加载
       server: { deps: { inline: ['element-plus'] } },

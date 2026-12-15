@@ -134,6 +134,20 @@ npm run dev                  # http://localhost:5173
 
 > 全局搜索使用 MySQL FULLTEXT + ngram 索引，应用启动时会自动检查并创建；如果数据库账号没有 DDL 权限，可让 DBA 手动执行 [upgrade-2026-12-07-fulltext-search.sql](backend/db/upgrade-2026-12-07-fulltext-search.sql)，未创建索引时搜索会自动降级为 LIKE，不影响使用。
 
+## 测试
+
+```bash
+# 后端单元测试（JUnit 5 + Mockito）
+cd backend
+mvn test
+
+# 前端单元测试（Vitest + Vue Test Utils）
+cd frontend
+npm test
+```
+
+当前覆盖全局搜索、Shiro 认证、Token、验证码、登录加密、RBAC、媒体签名、密码策略、文件签名、工具函数、ActivityTree 与 SearchResult 等核心逻辑；测试不依赖 MySQL、Redis、Elasticsearch 或 Kafka。
+
 ## 环境变量
 
 ### 后端 ([env.example](backend/env.example))

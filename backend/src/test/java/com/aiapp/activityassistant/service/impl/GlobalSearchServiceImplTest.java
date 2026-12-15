@@ -177,4 +177,54 @@ class GlobalSearchServiceImplTest {
         verify(globalSearchMapper).countActivities(keyword, USER_ID, false, false);
         verify(globalSearchMapper).searchActivities(keyword, USER_ID, false, false, 0L, 10);
     }
+
+    @Test
+    void skipsModulesWithoutViewPermission() {
+        UserContext.setCurrentUser(USER_ID, List.of("member"), List.of("activity:view"));
+        when(fullTextIndexInitializer.isReady("activity")).thenReturn(false);
+        when(globalSearchMapper.countActivities("活动", USER_ID, false, false)).thenReturn(1L);
+        Activity activity = new Activity();
+        activity.setId(1L);
+        activity.setTitle("活动");
+        when(globalSearchMapper.searchActivities("活动", USER_ID, false, false, 0L, 5))
+                .thenReturn(List.of(activity));
+
+        GlobalSearchVO result = service.search("活动", "all", new PageQuery());
+
+        assertEquals(1, result.getCounts().size());
+        assertTrue(result.getCounts().containsKey("activity"));
+        assertEquals(1, result.getTotal());
+        verify(globalSearchMapper, never()).countQuestionnaires(anyString(), anyLong(), anyBoolean());
+        verify(globalSearchMapper, never()).countTasks(anyString(), anyLong(), anyBoolean());
+        verify(globalSearchMapper, never()).countReminders(anyString(), anyLong(), anyBoolean());
+    }
+
+    @Test
+    void managePermissionRemovesActivityDataScope() {
+        UserContext.setCurrentUser(USER_ID, List.of("admin"),
+                List.of("activity:view", "activity:manage"));
+        when(fullTextIndexInitializer.isReady("activity")).thenReturn(false);
+        when(globalSearchMapper.countActivities("活动", USER_ID, true, false)).thenReturn(0L);
+        when(globalSearchMapper.searchActivities("活动", USER_ID, true, false, 0L, 10))
+                .thenReturn(List.of());
+
+        GlobalSearchVO result = service.search("活动", "activity", new PageQuery());
+
+        assertEquals(0, result.getTotal());
+        verify(globalSearchMapper).countActivities("活动", USER_ID, true, false);
+        verify(globalSearchMapper).searchActivities("活动", USER_ID, true, false, 0L, 10);
+    }
+
+    @Test
+    void fullTextIndexNotReadyUsesLikeEvenForLongKeyword() {
+        when(fullTextIndexInitializer.isReady("activity")).thenReturn(false);
+        when(globalSearchMapper.countActivities("夜跑", USER_ID, false, false)).thenReturn(0L);
+        when(globalSearchMapper.searchActivities("夜跑", USER_ID, false, false, 0L, 10))
+                .thenReturn(List.of());
+
+        service.search("夜跑", "activity", new PageQuery());
+
+        verify(globalSearchMapper).countActivities("夜跑", USER_ID, false, false);
+        verify(globalSearchMapper).searchActivities("夜跑", USER_ID, false, false, 0L, 10);
+    }
 }
