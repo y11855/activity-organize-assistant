@@ -80,7 +80,7 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
             stringRedisTemplate.convertAndSend(CHANNEL_PREFIX + activityId,
                     objectMapper.writeValueAsString(message));
         } catch (IOException e) {
-            log.warn("[聊天] 消息序列化失败 activityId={}", activityId);
+            log.warn("[聊天] 消息序列化失败 activityId={}", activityId, e);
         }
     }
 
@@ -112,7 +112,7 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
                     session.sendMessage(text);
                 }
             } catch (IOException e) {
-                log.warn("[聊天] 推送失败 activityId={}, sessionId={}", activityId, session.getId());
+                log.warn("[聊天] 推送失败 activityId={}, sessionId={}", activityId, session.getId(), e);
             }
         }
     }

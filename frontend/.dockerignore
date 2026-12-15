@@ -1,0 +1,5 @@
+# 镜像构建上下文只需要 dist 与 Nginx 配置，node_modules 和源码不进镜像
+*
+!dist/
+!dist/**
+!nginx.docker.conf

@@ -1,0 +1,8 @@
+com.aiapp:activity-assistant:war:0.0.1-SNAPSHOT
++- org.springframework.boot:spring-boot-starter-web:jar:3.2.5:compile
+|  \- org.springframework.boot:spring-boot-starter-json:jar:3.2.5:compile
+|     \- com.fasterxml.jackson.core:jackson-databind:jar:2.15.4:compile
+|        \- com.fasterxml.jackson.core:jackson-annotations:jar:2.15.4:compile
+\- org.springframework.boot:spring-boot-starter-data-elasticsearch:jar:3.2.5:compile
+   \- org.springframework.data:spring-data-elasticsearch:jar:5.2.5:compile
+      \- com.fasterxml.jackson.core:jackson-core:jar:2.15.4:compile

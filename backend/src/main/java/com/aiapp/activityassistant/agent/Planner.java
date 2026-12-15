@@ -353,7 +353,7 @@ public class Planner {
                 }
             }
         } catch (Exception e) {
-            log.warn("[规划器] 解析成员名单失败: {}", memberIdsJson);
+            log.warn("[规划器] 解析成员名单失败: {}", memberIdsJson, e);
         }
         return map;
     }

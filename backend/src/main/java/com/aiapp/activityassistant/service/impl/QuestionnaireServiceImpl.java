@@ -26,12 +26,17 @@ import com.aiapp.activityassistant.mapper.UserRecommendationMapper;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.QuestionnaireService;
 import com.aiapp.activityassistant.service.UserService;
+import com.aiapp.activityassistant.vo.OptionCountVO;
+import com.aiapp.activityassistant.vo.QuestionStatVO;
 import com.aiapp.activityassistant.vo.QuestionnaireResponseVO;
 import com.aiapp.activityassistant.vo.QuestionnaireVO;
 import com.aiapp.activityassistant.vo.ResponseStatisticsVO;
+import com.alibaba.excel.write.style.column.LongestMatchColumnWidthStyleStrategy;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
@@ -40,6 +45,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -64,6 +70,7 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     private final UserService userService;
     private final ActivityEventPublisher eventPublisher;
     private final UserBehaviorPublisher behaviorPublisher;
+    private final ObjectMapper objectMapper;
 
     /**
      * 为活动生成默认报名问卷，已存在时直接复用，保证一个活动只有一份报名问卷。
@@ -177,10 +184,21 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
      */
     @Override
     public PageVO<QuestionnaireVO> listPublished(PageQuery query) {
+        // 已经报名过的问卷从「全部已发布」中剔除：同一人不能重复填写，
+        // 继续展示只会让用户点进去被后端拒绝。取消报名（status=2）的问卷仍会重新出现，允许再次报名。
+        Set<Long> registeredIds = responseMapper.selectList(
+                        new LambdaQueryWrapper<QuestionnaireResponse>()
+                                .select(QuestionnaireResponse::getQuestionnaireId)
+                                .eq(QuestionnaireResponse::getRespondentId, UserContext.getCurrentUserId())
+                                .eq(QuestionnaireResponse::getStatus, 1))
+                .stream()
+                .map(QuestionnaireResponse::getQuestionnaireId)
+                .collect(Collectors.toSet());
         Page<Questionnaire> page = page(new Page<>(query.getPage(), query.getSize()),
                 new LambdaQueryWrapper<Questionnaire>()
                         .eq(Questionnaire::getStatus, 1)
                         .eq(Questionnaire::getType, 1)
+                        .notIn(!registeredIds.isEmpty(), Questionnaire::getId, registeredIds)
                         .orderByDesc(Questionnaire::getCreateTime));
         List<QuestionnaireVO> records = toVOs(page.getRecords());
         fillResponseCount(records);
@@ -224,6 +242,32 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
      *
      * @throws BusinessException 问卷不存在、未发布、已截止或活动已结束时抛出
      */
+    /**
+     * 查询当前用户在某问卷下已提交的答卷，用于填写页回显与「修改报名信息」。
+     *
+     * 未报名时返回 null，前端据此区分「提交报名」与「更新报名信息」两种状态。
+     */
+    @Override
+    public QuestionnaireResponseVO getMyResponse(Long questionnaireId) {
+        Questionnaire questionnaire = getById(questionnaireId);
+        if (questionnaire == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND);
+        }
+        // 同一用户可能因历史原因存在多条记录，取最新一条，避免 selectOne 抛 TooManyResults
+        QuestionnaireResponse existing = responseMapper.selectOne(
+                new LambdaQueryWrapper<QuestionnaireResponse>()
+                        .eq(QuestionnaireResponse::getQuestionnaireId, questionnaireId)
+                        .eq(QuestionnaireResponse::getRespondentId, UserContext.getCurrentUserId())
+                        .orderByDesc(QuestionnaireResponse::getSubmitTime)
+                        .last("limit 1"));
+        if (existing == null) {
+            return null;
+        }
+        QuestionnaireResponseVO vo = new QuestionnaireResponseVO();
+        BeanUtils.copyProperties(existing, vo);
+        return vo;
+    }
+
     @Override
     public void submitResponse(Long id, ResponseSubmitDTO dto) {
         Questionnaire q = getById(id);
@@ -233,15 +277,17 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         if (!Objects.equals(q.getStatus(), 1)) {
             throw new BusinessException(ResultCode.STATE_CONFLICT, "问卷未发布或已截止，无法提交");
         }
-        // 报名问卷（type=1）：活动结束时间到后禁止报名，与定时任务自动关闭问卷形成双保险
-        if (Objects.equals(q.getType(), 1)) {
-            Activity activity = activityService.getById(q.getActivityId());
-            if (activity != null && activity.getEndTime() != null
-                    && !LocalDateTime.now().isBefore(activity.getEndTime())) {
-                throw new BusinessException(ResultCode.STATE_CONFLICT, "活动已截止，无法报名");
-            }
-        }
         Long currentUserId = UserContext.getCurrentUserId();
+        // 创建人不能填写自己活动的问卷：否则会出现自己给自己报名、自己审自己的答卷
+        Activity activity = activityService.getById(q.getActivityId());
+        if (activity != null && Objects.equals(activity.getCreatorId(), currentUserId)) {
+            throw new BusinessException(ResultCode.FORBIDDEN, "活动创建人不能填写自己活动的问卷");
+        }
+        // 报名问卷（type=1）：活动结束时间到后禁止报名，与定时任务自动关闭问卷形成双保险
+        if (Objects.equals(q.getType(), 1) && activity != null && activity.getEndTime() != null
+                && !LocalDateTime.now().isBefore(activity.getEndTime())) {
+            throw new BusinessException(ResultCode.STATE_CONFLICT, "活动已截止，无法报名");
+        }
         User user = userService.getById(currentUserId);
 
         // 同一用户对同一问卷只保留一条答卷：已提交过则更新原记录，避免重复提交把报名人数刷高。
@@ -253,10 +299,12 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                         .orderByDesc(QuestionnaireResponse::getSubmitTime)
                         .last("limit 1"));
         if (existing != null) {
+            // 已经提交过：视为「查看后修改报名信息」，原地更新同一条记录。
+            // 不新增行，保证同一人在同一问卷下只有一份报名、统计不会重复计数；
+            // 取消过报名的用户重新提交时也会恢复为已报名。
             existing.setAnswer(dto.getAnswer());
             existing.setSubmitTime(LocalDateTime.now());
             existing.setRespondentName(user == null ? "未知用户" : user.getNickname());
-            // 之前取消过报名的用户重新提交时，恢复为已报名
             existing.setStatus(1);
             responseMapper.updateById(existing);
             publishRegistration(q, existing.getRespondentName());
@@ -352,6 +400,8 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
             timeline.add(item);
         });
         vo.setTimeline(timeline);
+        // 题目维度统计：选择题给选项次数（柱状图），填空题给原文（前端分词做词云）
+        vo.setQuestions(buildQuestionStats(q, all));
         return vo;
     }
 
@@ -370,20 +420,216 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
                         .eq(QuestionnaireResponse::getQuestionnaireId, questionnaireId)
                         .orderByAsc(QuestionnaireResponse::getSubmitTime));
         List<ResponseExportDTO> rows = new ArrayList<>();
+        Activity activity = activityService.getById(q.getActivityId());
+        String activityTitle = activity == null ? "" : activity.getTitle();
         for (int i = 0; i < all.size(); i++) {
             QuestionnaireResponse r = all.get(i);
             ResponseExportDTO dto = new ResponseExportDTO();
             dto.setIndex(i + 1);
+            dto.setActivityTitle(activityTitle);
+            dto.setQuestionnaireTitle(q.getTitle());
             dto.setRespondentName(r.getRespondentName());
             dto.setStatus(r.getStatus() != null && r.getStatus() == 2 ? "已取消" : "已报名");
-            dto.setAnswer(r.getAnswer());
+            // 导出可读文本而不是原始 JSON，避免 Excel 里出现 [{"question":...}] 这种机器格式
+            dto.setAnswer(readableAnswer(r.getAnswer()));
             dto.setSubmitTime(r.getSubmitTime());
             rows.add(dto);
         }
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         com.alibaba.excel.EasyExcel.write(out, ResponseExportDTO.class)
+                // 按内容自适应列宽，避免时间列显示成 #######
+                .registerWriteHandler(new LongestMatchColumnWidthStyleStrategy())
                 .sheet("报名人员").doWrite(rows);
         return out.toByteArray();
+    }
+
+    /**
+     * 按题目聚合答卷，供柱状图与词云使用。
+     *
+     * 题目定义存于 questionnaire.questions（[{title,type,options}]），
+     * 答卷存于 questionnaire_response.answer（[{question,answer}]）。
+     * 匹配顺序：先按题目标题找，找不到再按数组下标兜底，这样问卷改过题目顺序也不会整题统计落空。
+     * 已取消（status=2）的报名不计入选项与文本统计，只统计仍然有效的报名。
+     */
+    private List<QuestionStatVO> buildQuestionStats(Questionnaire q, List<QuestionnaireResponse> responses) {
+        List<QuestionStatVO> result = new ArrayList<>();
+        List<Map<String, Object>> definitions = parseJsonArray(q.getQuestions());
+        if (definitions.isEmpty()) {
+            return result;
+        }
+
+        // 逐题初始化统计骨架：选择题先把定义里的选项铺成 0 次，保证没被选的选项也出现在柱状图上
+        List<String> titles = new ArrayList<>();
+        List<String> types = new ArrayList<>();
+        List<Map<String, Long>> optionCounts = new ArrayList<>();
+        List<List<String>> textAnswers = new ArrayList<>();
+        List<Integer> answeredCounts = new ArrayList<>();
+        for (Map<String, Object> definition : definitions) {
+            titles.add(asText(definition.get("title")));
+            types.add(asText(definition.get("type")));
+            Map<String, Long> counts = new LinkedHashMap<>();
+            if (definition.get("options") instanceof List<?> options) {
+                for (Object option : options) {
+                    counts.put(asText(option), 0L);
+                }
+            }
+            optionCounts.add(counts);
+            textAnswers.add(new ArrayList<>());
+            answeredCounts.add(0);
+        }
+
+        for (QuestionnaireResponse response : responses) {
+            // 已取消的报名不参与统计
+            if (Objects.equals(response.getStatus(), 2)) {
+                continue;
+            }
+            List<Map<String, Object>> items = parseJsonArray(response.getAnswer());
+            for (int i = 0; i < items.size(); i++) {
+                Map<String, Object> item = items.get(i);
+                int index = resolveQuestionIndex(questionOf(item), titles, i);
+                if (index < 0) {
+                    continue;
+                }
+                Object value = answerOf(item);
+                if (isBlankValue(value)) {
+                    continue;
+                }
+                answeredCounts.set(index, answeredCounts.get(index) + 1);
+                if ("text".equals(types.get(index))) {
+                    textAnswers.get(index).add(valueAsText(value));
+                } else {
+                    countOptions(value, optionCounts.get(index));
+                }
+            }
+        }
+
+        for (int i = 0; i < titles.size(); i++) {
+            QuestionStatVO stat = new QuestionStatVO();
+            stat.setQuestion(titles.get(i));
+            stat.setType(types.get(i));
+            stat.setAnsweredCount(answeredCounts.get(i));
+            if (!optionCounts.get(i).isEmpty()) {
+                stat.setOptions(optionCounts.get(i).entrySet().stream()
+                        // 计数用 Integer 而不是 Long：全局 Jackson 把 Long 序列化成字符串（防雪花 ID 精度丢失），
+                        // 这里若用 Long，前端拿到的 count 会变成 "1"，柱状图无法直接当数值使用
+                        .map(entry -> new OptionCountVO(entry.getKey(), entry.getValue().intValue()))
+                        .collect(Collectors.toList()));
+            }
+            if (!textAnswers.get(i).isEmpty()) {
+                stat.setTextAnswers(textAnswers.get(i));
+            }
+            result.add(stat);
+        }
+        return result;
+    }
+
+    /** 把答卷 JSON 拼成「题目：答案；题目：答案」的可读文本，供 Excel 导出与表格摘要使用 */
+    private String readableAnswer(String answerJson) {
+        List<Map<String, Object>> items = parseJsonArray(answerJson);
+        if (items.isEmpty()) {
+            return answerJson == null ? "" : answerJson;
+        }
+        StringBuilder text = new StringBuilder();
+        for (Map<String, Object> item : items) {
+            String value = valueAsText(answerOf(item));
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (text.length() > 0) {
+                text.append('；');
+            }
+            text.append(questionOf(item)).append('：').append(value);
+        }
+        return text.toString();
+    }
+
+    /**
+     * 取答卷条目的题目标题。
+     *
+     * 早期版本的答卷用 {@code title}/{@code value} 作为键，当前版本用 {@code question}/{@code answer}，
+     * 这里优先读新键，为空时回退旧键，保证历史答卷也能参与统计与导出。
+     */
+    private String questionOf(Map<String, Object> item) {
+        String question = asText(item.get("question"));
+        return question.isEmpty() ? asText(item.get("title")) : question;
+    }
+
+    /** 取答卷条目的答案值，同样兼容新旧两种键名 */
+    private Object answerOf(Map<String, Object> item) {
+        Object answer = item.get("answer");
+        return answer == null ? item.get("value") : answer;
+    }
+
+    /** 解析 JSON 数组，格式非法或为空时返回空列表，避免脏数据让整个统计接口 500 */
+    private List<Map<String, Object>> parseJsonArray(String json) {
+        if (json == null || json.isBlank()) {
+            return new ArrayList<>();
+        }
+        try {
+            List<Map<String, Object>> list = objectMapper.readValue(json, new TypeReference<>() {
+            });
+            return list == null ? new ArrayList<>() : list;
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    /** 题目标题匹配与下标兜底：标题能对上就用标题，对不上且下标合法则按下标 */
+    private int resolveQuestionIndex(String title, List<String> titles, int fallbackIndex) {
+        int byTitle = titles.indexOf(title);
+        if (byTitle >= 0) {
+            return byTitle;
+        }
+        return fallbackIndex < titles.size() ? fallbackIndex : -1;
+    }
+
+    /** 单选记 1 次，多选逐个累加；只统计问卷定义内的选项，避免历史脏数据在图表里产生无意义标签 */
+    private void countOptions(Object value, Map<String, Long> counts) {
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                countSingleOption(asText(item), counts);
+            }
+            return;
+        }
+        countSingleOption(asText(value), counts);
+    }
+
+    /** 累加单个选项；问卷未定义任何选项时照实记录，保证手工构造的题目也能统计 */
+    private void countSingleOption(String label, Map<String, Long> counts) {
+        if (label.isEmpty()) {
+            return;
+        }
+        if (counts.isEmpty() || counts.containsKey(label)) {
+            counts.merge(label, 1L, Long::sum);
+        }
+    }
+
+    /** 判断答案是否为空：null、空串、空数组都视为未作答 */
+    private boolean isBlankValue(Object value) {
+        if (value == null) {
+            return true;
+        }
+        if (value instanceof List<?> list) {
+            return list.isEmpty();
+        }
+        return asText(value).isEmpty();
+    }
+
+    /** 把答案统一转成文本：多选用顿号连接，null 转空串 */
+    private String valueAsText(Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (value instanceof List<?> list) {
+            return list.stream().map(this::asText).filter(s -> !s.isEmpty())
+                    .collect(Collectors.joining("、"));
+        }
+        return asText(value);
+    }
+
+    /** 安全转字符串，避免 JSON 里的数字/布尔值抛 ClassCastException */
+    private String asText(Object value) {
+        return value == null ? "" : String.valueOf(value).trim();
     }
 
     /**

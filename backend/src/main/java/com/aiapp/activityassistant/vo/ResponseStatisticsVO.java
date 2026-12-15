@@ -21,4 +21,7 @@ public class ResponseStatisticsVO {
 
     @Schema(description = "按日期分组的报名时间线: yyyy-MM-dd -> 人数")
     private List<Map<String, Object>> timeline;
+
+    @Schema(description = "按题目维度的统计：选项次数用于柱状图，填空原文用于词云；问卷未配置题目时为空列表")
+    private List<QuestionStatVO> questions;
 }

@@ -14,6 +14,12 @@ public class ResponseExportDTO {
     @ExcelProperty("序号")
     private Integer index;
 
+    @ExcelProperty("所属活动")
+    private String activityTitle;
+
+    @ExcelProperty("问卷")
+    private String questionnaireTitle;
+
     @ExcelProperty("填写人姓名")
     private String respondentName;
 

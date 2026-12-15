@@ -759,7 +759,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         try {
             return cn.hutool.json.JSONUtil.toList(memberIdsJson, Long.class);
         } catch (Exception e) {
-            log.warn("[活动] 解析成员ID失败: {}", memberIdsJson);
+            log.warn("[活动] 解析成员ID失败: {}", memberIdsJson, e);
             return new ArrayList<>();
         }
     }

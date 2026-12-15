@@ -158,8 +158,8 @@ public class LogInterceptor implements HandlerInterceptor {
             SysLog sysLog = buildLog(request, response, handler, path, ex);
             logService.saveAsync(sysLog);
         } catch (Exception e) {
-            // 旁路逻辑：采集失败只告警，不影响已完成的业务响应
-            log.warn("采集系统日志失败: {}", e.getMessage());
+            // 旁路逻辑：采集失败只告警，不影响已完成的业务响应；带上异常对象以保留堆栈
+            log.warn("采集系统日志失败", e);
         }
     }
 

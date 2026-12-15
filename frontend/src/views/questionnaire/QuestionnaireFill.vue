@@ -5,12 +5,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   getQuestionnaireById,
+  getMyResponse,
   submitResponse,
   likeQuestionnaire,
   unlikeQuestionnaire
 } from '@/api/questionnaire'
 import { reportBehavior } from '@/api/behavior'
-import type { QuestionnaireVO } from '@/types'
+import type { QuestionnaireResponseVO, QuestionnaireVO } from '@/types'
 import { debounce, formatDate } from '@/utils'
 
 /** 题目结构：标题、题型（单选/多选/填空）、是否必答与选项 */
@@ -34,6 +35,10 @@ const submitting = ref(false)
 const submitted = ref(false)
 // value: 单选/填空为 string，多选为 string[]
 const answers = ref<Record<number, any>>({})
+/** 我已提交的答卷：非空表示已报名，表单进入「修改报名信息」模式 */
+const myResponse = ref<QuestionnaireResponseVO | null>(null)
+/** 是否已报名（决定按钮文案与提交后的提示） */
+const isUpdate = computed(() => !!myResponse.value)
 
 /** 解析后端存储的题目 JSON，异常或格式不符时返回空列表 */
 const questions = computed<Question[]>(() => {
@@ -62,6 +67,31 @@ async function load() {
   }
 }
 
+/**
+ * 拉取我在该问卷下已提交的答卷并回显到表单。
+ *
+ * 未报名时接口返回 null，表单保持空白；已报名时按题目标题把历史答案填回对应下标，
+ * 用户就能看到自己填过的内容并直接修改。
+ */
+async function loadMyResponse() {
+  try {
+    const mine = await getMyResponse(id)
+    myResponse.value = mine
+    if (!mine?.answer) return
+    const saved = JSON.parse(mine.answer) as { question: string; answer: unknown }[]
+    if (!Array.isArray(saved)) return
+    const draft: Record<number, any> = {}
+    questions.value.forEach((q, i) => {
+      // 按题目标题匹配：历史答卷可能是旧格式，匹配不到就保持空值
+      const hit = saved.find((item) => item.question === q.title)
+      if (hit) draft[i] = hit.answer
+    })
+    answers.value = draft
+  } catch {
+    // 未报名或接口异常时保持空白表单，不影响正常填写
+  }
+}
+
 /** 提交报名：逐题校验必答项，序列化答案后提交，成功后切换为结果视图 */
 async function doSubmit() {
   if (submitting.value) return
@@ -81,7 +111,7 @@ async function doSubmit() {
     const payload = questions.value.map((q, i) => ({ question: q.title, answer: answers.value[i] ?? '' }))
     await submitResponse(id, JSON.stringify(payload))
     submitted.value = true
-    ElMessage.success('提交成功，感谢参与')
+    ElMessage.success(isUpdate.value ? '报名信息已更新' : '提交成功，感谢参与')
   } catch {
     // 错误提示已在拦截器统一弹出
   } finally {
@@ -129,8 +159,11 @@ onBeforeUnmount(() => {
   reportBehavior({ questionnaireId: detail.value.id, type: 'view', durationSeconds: seconds }).catch(() => {})
 })
 
-/** 首次挂载时加载问卷详情 */
-onMounted(load)
+/** 首次挂载时先加载问卷详情，再回显我的答卷（已报名则进入修改模式） */
+onMounted(async () => {
+  await load()
+  await loadMyResponse()
+})
 </script>
 
 <template>
@@ -195,40 +228,62 @@ onMounted(load)
 
         <!-- 提交结果：成功提示，替代原有表单 -->
         <template v-if="submitted">
-          <el-result icon="success" title="提交成功" sub-title="感谢你的参与！" />
+          <el-result
+            icon="success"
+            :title="isUpdate ? '报名信息已更新' : '提交成功'"
+            :sub-title="isUpdate ? '你可以随时重新打开本问卷查看并修改报名信息。' : '感谢你的参与！'"
+          />
         </template>
         <!-- 答题表单：按题型渲染单选、多选或填空题，未发布或已截止时整体禁用 -->
-        <el-form v-else label-position="top" :disabled="detail.status !== 1 || expired">
-          <el-form-item
-            v-for="(q, i) in questions"
-            :key="i"
-            :label="`${i + 1}. ${q.title}${q.required ? '（必答）' : ''}`"
-            :required="q.required"
-          >
-            <el-radio-group v-if="q.type === 'single'" v-model="answers[i]">
-              <el-radio v-for="opt in q.options ?? []" :key="opt" :value="opt">{{ opt }}</el-radio>
-            </el-radio-group>
-            <el-checkbox-group v-else-if="q.type === 'multiple'" v-model="answers[i]">
-              <el-checkbox v-for="opt in q.options ?? []" :key="opt" :value="opt">{{ opt }}</el-checkbox>
-            </el-checkbox-group>
-            <el-input v-else v-model="answers[i]" type="textarea" :rows="3" placeholder="请输入" />
-          </el-form-item>
+        <template v-else>
+          <!-- 已报名时提示内容已回显，避免用户误以为要重新填一遍 -->
+          <el-alert
+            v-if="isUpdate"
+            type="info"
+            show-icon
+            :closable="false"
+            title="你已报名该问卷，下方已回显你填写的内容，修改后点击「更新报名信息」保存即可。"
+            class="fill__tip"
+          />
+          <el-form label-position="top" :disabled="detail.status !== 1 || expired">
+            <el-form-item
+              v-for="(q, i) in questions"
+              :key="i"
+              :label="`${i + 1}. ${q.title}${q.required ? '（必答）' : ''}`"
+              :required="q.required"
+            >
+              <el-radio-group v-if="q.type === 'single'" v-model="answers[i]">
+                <el-radio v-for="opt in q.options ?? []" :key="opt" :value="opt">{{ opt }}</el-radio>
+              </el-radio-group>
+              <el-checkbox-group v-else-if="q.type === 'multiple'" v-model="answers[i]">
+                <el-checkbox v-for="opt in q.options ?? []" :key="opt" :value="opt">{{ opt }}</el-checkbox>
+              </el-checkbox-group>
+              <el-input v-else v-model="answers[i]" type="textarea" :rows="3" placeholder="请输入" />
+            </el-form-item>
 
-          <el-empty v-if="!questions.length" description="暂无题目" />
+            <el-empty v-if="!questions.length" description="暂无题目" />
 
-          <!-- 确认类按钮统一放在右下角 -->
-          <el-form-item v-if="questions.length && detail.status === 1 && !expired">
-            <div class="fill__submit-row">
-              <el-button type="primary" :loading="submitting" @click="onSubmit">提交报名</el-button>
-            </div>
-          </el-form-item>
-        </el-form>
+            <!-- 确认类按钮统一放在右下角 -->
+            <el-form-item v-if="questions.length && detail.status === 1 && !expired">
+              <div class="fill__submit-row">
+                <el-button type="primary" :loading="submitting" @click="onSubmit">
+                  {{ isUpdate ? '更新报名信息' : '提交报名' }}
+                </el-button>
+              </div>
+            </el-form-item>
+          </el-form>
+        </template>
       </el-card>
     </div>
   </div>
 </template>
 
 <style scoped lang="scss">
+/* 已报名提示条：与下方表单拉开间距 */
+.fill__tip {
+  margin-bottom: 16px;
+}
+
 /* 填写页容器：内容居中，限制最大宽度保证阅读舒适 */
 .fill {
   display: flex;

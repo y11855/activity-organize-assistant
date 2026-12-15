@@ -116,8 +116,8 @@ public class ChatServiceImpl implements ChatService {
             try {
                 messages.add(objectMapper.readValue(row, ChatMessageVO.class));
             } catch (Exception e) {
-                // 单条脏数据（如历史版本格式）跳过，不影响其余记录展示
-                log.warn("[聊天] 历史消息解析失败 activityId={}", activityId);
+                // 单条脏数据（如历史版本格式）跳过，不影响其余记录展示；保留堆栈便于定位是哪种脏格式
+                log.warn("[聊天] 历史消息解析失败 activityId={}", activityId, e);
             }
         }
         Collections.reverse(messages);
@@ -258,7 +258,7 @@ public class ChatServiceImpl implements ChatService {
             stringRedisTemplate.expire(key, HISTORY_TTL);
         } catch (Exception e) {
             // 历史写入失败不影响本次发送：实时广播仍会送达在线成员
-            log.warn("[聊天] 历史消息写入失败 activityId={}: {}", activityId, e.getMessage());
+            log.warn("[聊天] 历史消息写入失败 activityId={}", activityId, e);
         }
     }
 

@@ -23,6 +23,8 @@ import com.aiapp.activityassistant.mapper.QuestionnaireResponseMapper;
 import com.aiapp.activityassistant.mapper.UserRecommendationMapper;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.UserService;
+import com.aiapp.activityassistant.vo.OptionCountVO;
+import com.aiapp.activityassistant.vo.QuestionStatVO;
 import com.aiapp.activityassistant.vo.QuestionnaireResponseVO;
 import com.aiapp.activityassistant.vo.QuestionnaireVO;
 import com.aiapp.activityassistant.vo.ResponseStatisticsVO;
@@ -37,14 +39,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -86,7 +91,7 @@ class QuestionnaireServiceImplTest {
     @BeforeEach
     void setUp() {
         service = new QuestionnaireServiceImpl(activityService, responseMapper, likeMapper,
-                recommendationMapper, userService, eventPublisher, behaviorPublisher);
+                recommendationMapper, userService, eventPublisher, behaviorPublisher, new ObjectMapper());
         ReflectionTestUtils.setField(service, "baseMapper", questionnaireMapper);
         for (Class<?> entity : List.of(Activity.class, Questionnaire.class, QuestionnaireLike.class,
                 QuestionnaireResponse.class, UserRecommendation.class)) {
@@ -223,7 +228,8 @@ class QuestionnaireServiceImplTest {
 
         Activity activity = new Activity();
         activity.setId(10L);
-        activity.setCreatorId(1L);
+        // 创建人设为他人：本用例验证提交逻辑，不能撞上「创建人禁填自己问卷」的校验
+        activity.setCreatorId(99L);
         activity.setTitle("元旦晚会");
         when(activityService.getById(10L)).thenReturn(activity);
 
@@ -240,7 +246,7 @@ class QuestionnaireServiceImplTest {
         assertEquals("{\"q1\":\"A\"}", saved.getAnswer());
         assertEquals(1, saved.getStatus());
         verify(eventPublisher).publish(eq(ActivityEventType.REGISTRATION_SUBMITTED),
-                eq(1L), eq(10L), eq("张三 报名了「元旦晚会」"));
+                eq(99L), eq(10L), eq("张三 报名了「元旦晚会」"));
     }
 
     @Test
@@ -261,7 +267,8 @@ class QuestionnaireServiceImplTest {
         when(responseMapper.selectOne(any())).thenReturn(existing);
         Activity activity = new Activity();
         activity.setId(10L);
-        activity.setCreatorId(1L);
+        // 创建人设为他人：本用例验证提交逻辑，不能撞上「创建人禁填自己问卷」的校验
+        activity.setCreatorId(99L);
         activity.setTitle("元旦晚会");
         when(activityService.getById(10L)).thenReturn(activity);
         ResponseSubmitDTO dto = new ResponseSubmitDTO();
@@ -275,7 +282,7 @@ class QuestionnaireServiceImplTest {
         assertEquals("new", existing.getAnswer());
         assertEquals("张三", existing.getRespondentName());
         verify(eventPublisher).publish(eq(ActivityEventType.REGISTRATION_SUBMITTED),
-                eq(1L), eq(10L), eq("张三 报名了「元旦晚会」"));
+                eq(99L), eq(10L), eq("张三 报名了「元旦晚会」"));
     }
 
     @Test
@@ -677,5 +684,128 @@ class QuestionnaireServiceImplTest {
         q.setStatus(status);
         return q;
     }
-}
 
+    // ===== 新增：创建人禁填、我的答卷回显、按题目统计 =====
+
+    /** 覆盖单选 / 多选 / 填空三种题型的题目定义 */
+    private static final String QUESTIONS = """
+            [{"title":"是否参加","type":"single","required":true,"options":["参加","不参加"]},
+             {"title":"感兴趣的环节","type":"multiple","required":false,"options":["观影","讨论","聚餐"]},
+             {"title":"期待","type":"text","required":false}]
+            """;
+
+    @Test
+    @DisplayName("活动创建人填写自己活动的问卷被拒绝，返回 403")
+    void creatorCannotSubmit() {
+        Questionnaire q = questionnaire(2L, 20L, 1);
+        when(questionnaireMapper.selectById(2L)).thenReturn(q);
+        // 当前登录人（CURRENT_USER_ID）就是活动创建人
+        Activity own = new Activity();
+        own.setId(20L);
+        own.setCreatorId(CURRENT_USER_ID);
+        own.setEndTime(LocalDateTime.now().plusDays(3));
+        when(activityService.getById(20L)).thenReturn(own);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.submitResponse(2L, submitDto()));
+
+        assertEquals(ResultCode.FORBIDDEN.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("创建人"));
+        verify(responseMapper, never()).insert(any(QuestionnaireResponse.class));
+    }
+
+    @Test
+    @DisplayName("查询我的答卷：已报名返回本人答卷内容")
+    void getMyResponseReturnsMine() {
+        when(questionnaireMapper.selectById(3L)).thenReturn(questionnaire(3L, 30L, 1));
+        QuestionnaireResponse mine = myResponse(1, "[{\"question\":\"是否参加\",\"answer\":\"参加\"}]");
+        when(responseMapper.selectOne(any())).thenReturn(mine);
+
+        QuestionnaireResponseVO vo = service.getMyResponse(3L);
+
+        assertEquals(mine.getAnswer(), vo.getAnswer());
+        assertEquals("张三", vo.getRespondentName());
+    }
+
+    @Test
+    @DisplayName("查询我的答卷：未报名返回 null")
+    void getMyResponseReturnsNullWhenAbsent() {
+        when(questionnaireMapper.selectById(3L)).thenReturn(questionnaire(3L, 30L, 1));
+        when(responseMapper.selectOne(any())).thenReturn(null);
+
+        assertNull(service.getMyResponse(3L));
+    }
+
+    @Test
+    @DisplayName("统计按题目聚合：单选计数、多选逐项累加、填空收集原文，已取消不参与")
+    void statisticsAggregatesPerQuestion() {
+        Questionnaire q = questionnaire(4L, 40L, 1);
+        q.setQuestions(QUESTIONS);
+        when(questionnaireMapper.selectById(4L)).thenReturn(q);
+        when(responseMapper.selectList(any())).thenReturn(List.of(
+                myResponse(1, """
+                        [{"question":"是否参加","answer":"参加"},
+                         {"question":"感兴趣的环节","answer":["观影","讨论"]},
+                         {"question":"期待","answer":"希望安静观影"}]
+                        """),
+                myResponse(1, """
+                        [{"question":"是否参加","answer":"不参加"},
+                         {"question":"感兴趣的环节","answer":["观影"]},
+                         {"question":"期待","answer":"想看科幻片"}]
+                        """),
+                // 已取消的报名不计入题目统计
+                myResponse(2, """
+                        [{"question":"是否参加","answer":"参加"},
+                         {"question":"感兴趣的环节","answer":["聚餐"]},
+                         {"question":"期待","answer":"应被忽略"}]
+                        """)));
+
+        ResponseStatisticsVO stats = service.statistics(4L);
+
+        assertEquals(3L, stats.getTotal());
+        List<QuestionStatVO> questions = stats.getQuestions();
+        assertEquals(3, questions.size());
+        assertEquals(Map.of("参加", 1, "不参加", 1), toMap(questions.get(0).getOptions()));
+        assertEquals(Map.of("观影", 2, "讨论", 1, "聚餐", 0), toMap(questions.get(1).getOptions()));
+        assertEquals(List.of("希望安静观影", "想看科幻片"), questions.get(2).getTextAnswers());
+    }
+
+    @Test
+    @DisplayName("答卷 JSON 非法时统计不抛异常，按未作答处理")
+    void statisticsToleratesBrokenAnswer() {
+        Questionnaire q = questionnaire(4L, 40L, 1);
+        q.setQuestions(QUESTIONS);
+        when(questionnaireMapper.selectById(4L)).thenReturn(q);
+        when(responseMapper.selectList(any())).thenReturn(List.of(myResponse(1, "not-a-json")));
+
+        ResponseStatisticsVO stats = service.statistics(4L);
+
+        assertEquals(0, stats.getQuestions().get(0).getAnsweredCount());
+        assertTrue(stats.getQuestions().get(2).getTextAnswers() == null
+                || stats.getQuestions().get(2).getTextAnswers().isEmpty());
+    }
+
+    /** 构造指定状态与答卷内容的报名记录 */
+    private QuestionnaireResponse myResponse(int status, String answer) {
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(4L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setRespondentName("张三");
+        response.setAnswer(answer);
+        response.setStatus(status);
+        response.setSubmitTime(LocalDateTime.now());
+        return response;
+    }
+
+    /** 提交用的答卷 DTO */
+    private ResponseSubmitDTO submitDto() {
+        ResponseSubmitDTO dto = new ResponseSubmitDTO();
+        dto.setAnswer("[{\"question\":\"是否参加\",\"answer\":\"参加\"}]");
+        return dto;
+    }
+
+    /** 选项列表转 Map，便于整体比对 */
+    private Map<String, Integer> toMap(List<OptionCountVO> options) {
+        return options.stream().collect(Collectors.toMap(OptionCountVO::getLabel, OptionCountVO::getCount));
+    }
+}

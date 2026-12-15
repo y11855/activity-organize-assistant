@@ -105,6 +105,14 @@ public interface QuestionnaireService extends IService<Questionnaire> {
     void submitResponse(Long id, ResponseSubmitDTO dto);
 
     /**
+     * 查询当前登录人在指定问卷下的答卷；未报名时返回 {@code null}。
+     *
+     * @param questionnaireId 问卷 ID
+     * @return 我的答卷，用于填写页回显与修改
+     */
+    QuestionnaireResponseVO getMyResponse(Long questionnaireId);
+
+    /**
      * 报名人员明细列表（可按状态筛选）。
      */
     List<QuestionnaireResponseVO> listResponses(Long questionnaireId, Integer status);

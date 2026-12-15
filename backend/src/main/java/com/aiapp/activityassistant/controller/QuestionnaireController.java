@@ -253,7 +253,8 @@ public class QuestionnaireController {
      * 提交答卷。
      *
      * 仅已发布且未截止的问卷可提交，必填项由 {@link Valid} 校验；同一用户对同一问卷
-     * 只允许一份有效答卷，重复提交由 {@code questionnaire:submit} 幂等前缀（窗口 3 秒）拦截。
+     * 同一用户在同一问卷下只保留一条报名记录：已提交过的会原地更新，
+     * 因此用户重新打开问卷修改答案不会产生重复报名；3 秒内的连点由 {@code questionnaire:submit} 幂等前缀拦截。
      *
      * @param id 问卷主键
      * @param dto 答案内容
@@ -265,6 +266,20 @@ public class QuestionnaireController {
     public Result<Void> submitResponse(@PathVariable Long id, @Valid @RequestBody ResponseSubmitDTO dto) {
         questionnaireService.submitResponse(id, dto);
         return Result.success();
+    }
+
+    /**
+     * 查询我在指定问卷下已提交的答卷，用于填写页回显与修改。
+     *
+     * 未报名时返回 null（HTTP 仍为 200），前端据此切换「提交报名 / 更新报名信息」。
+     *
+     * @param id 问卷主键
+     * @return 我的答卷，未报名时为 null
+     */
+    @Operation(summary = "查询我的答卷")
+    @GetMapping("/{id}/my-response")
+    public Result<QuestionnaireResponseVO> getMyResponse(@PathVariable Long id) {
+        return Result.success(questionnaireService.getMyResponse(id));
     }
 
     /**

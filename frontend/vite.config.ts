@@ -32,7 +32,10 @@ export default defineConfig(({ mode }) => {
       })
     ],
     server: {
-      host: '0.0.0.0',
+      // '::' 是双栈监听（IPv6 + IPv4）。原来写 '0.0.0.0' 只听 IPv4，
+      // 而 Windows 解析 localhost 优先返回 ::1，浏览器会先连 IPv6 失败、
+      // 等约 2 秒超时才回退 IPv4，导致每个请求都慢 2 秒、切页面极卡。
+      host: '::',
       port: 5173,
       proxy: {
         '/api': {

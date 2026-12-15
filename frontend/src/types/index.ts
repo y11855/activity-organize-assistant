@@ -229,6 +229,28 @@ export interface QuestionnaireResponseVO {
   submitTime?: string
 }
 
+/** 选项及其被选择的次数 */
+export interface OptionCount {
+  /** 选项文案 */
+  label: string
+  /** 被选择次数 */
+  count: number
+}
+
+/** 单题答卷统计：选择题给选项次数（柱状图），填空题给原文（词云） */
+export interface QuestionStat {
+  /** 题目标题 */
+  question: string
+  /** 题目类型：single 单选、multiple 多选、text 填空 */
+  type: 'single' | 'multiple' | 'text'
+  /** 该题有效作答人数 */
+  answeredCount: number
+  /** 选项统计，按问卷中选项顺序排列，未被选择的选项计数为 0 */
+  options?: OptionCount[]
+  /** 填空原文，供前端分词生成词云 */
+  textAnswers?: string[]
+}
+
 /** 报名统计看板 */
 export interface ResponseStatisticsVO {
   /** 报名总人数 */
@@ -237,6 +259,8 @@ export interface ResponseStatisticsVO {
   byStatus: Record<number, number>
   /** 按日期统计的报名数，用于绘制趋势图 */
   timeline: { date: string; count: number }[]
+  /** 按题目维度的统计；问卷未配置题目时为空数组 */
+  questions?: QuestionStat[]
 }
 
 /** 活动事件记录 */

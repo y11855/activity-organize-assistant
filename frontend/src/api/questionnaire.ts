@@ -76,6 +76,14 @@ export function submitResponse(id: string, answer: string) {
   return request<void>({ url: `/questionnaires/${id}/responses`, method: 'POST', data: { answer } })
 }
 
+/** 查询我在该问卷下已提交的答卷；未报名时返回 null，用于回显与修改 */
+export function getMyResponse(id: string) {
+  return request<QuestionnaireResponseVO | null>({
+    url: `/questionnaires/${id}/my-response`,
+    method: 'GET'
+  })
+}
+
 /** 报名人员明细列表 */
 export function listResponses(id: string, status?: number) {
   const url = status != null ? `/questionnaires/${id}/responses?status=${status}` : `/questionnaires/${id}/responses`

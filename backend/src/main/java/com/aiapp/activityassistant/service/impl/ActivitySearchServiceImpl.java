@@ -176,7 +176,7 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
                     b.filter(f -> f.term(t -> t.field("status").value(STATUS_RUNNING)));
                     // 未设置结束时间的活动视为长期有效
                     b.filter(f -> f.bool(fb -> fb
-                            .should(s -> s.range(r -> r.field("endTime").gte(JsonData.of(now))))
+                            .should(s -> s.range(r -> r.untyped(u -> u.field("endTime").gte(JsonData.of(now)))))
                             .should(s -> s.bool(sb -> sb.mustNot(
                                     mn -> mn.exists(e -> e.field("endTime")))))
                             .minimumShouldMatch("1")));
