@@ -314,6 +314,49 @@ class AuthServiceTest {
         assertEquals(2L, authService.resolveUserId("t"));
     }
 
+    @Test
+    @DisplayName("禁用账号请求登录验证码时静默跳过发信")
+    void sendLoginCodeSkipsDisabledAccount() {
+        when(userService.getByEmail("disabled@example.com"))
+                .thenReturn(user(1L, "disabled", PASSWORD_HASH, 0));
+
+        authService.sendLoginCode("disabled@example.com", "1.2.3.4");
+
+        verify(emailCodeService).checkIpLimit("login", "1.2.3.4");
+        verify(emailCodeService, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("绑定邮箱验证码拒绝重复绑定当前账号邮箱")
+    void sendBindCodeRejectsAlreadyBoundCurrentEmail() {
+        User current = user(1L, "admin", PASSWORD_HASH, 1);
+        current.setEmail("admin@example.com");
+        when(userService.getByEmail("admin@example.com")).thenReturn(current);
+        when(userService.getById(1L)).thenReturn(current);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.sendBindCode(1L, "admin@example.com"));
+
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+        verify(emailCodeService, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("绑定邮箱拒绝其他账号占用的邮箱")
+    void bindEmailRejectsOtherAccountEmail() {
+        User other = user(2L, "other", PASSWORD_HASH, 1);
+        when(userService.getByEmail("other@example.com")).thenReturn(other);
+        EmailLoginDTO dto = new EmailLoginDTO();
+        dto.setEmail("other@example.com");
+        dto.setCode("123456");
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.bindEmail(1L, dto));
+
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+        verify(emailCodeService, never()).verify(any(), any());
+    }
+
     private LoginDTO loginDto(String username, String password) {
         LoginDTO dto = new LoginDTO();
         dto.setUsername(username);

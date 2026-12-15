@@ -151,4 +151,26 @@ class EmailCodeServiceTest {
         assertEquals("", EmailCodeService.normalize(null));
         verifyNoInteractions(redisService);
     }
+
+    @Test
+    @DisplayName("忘记密码验证码写入独立 key 并发送邮件")
+    void sendResetStoresResetCode() {
+        when(redisService.setIfAbsent("captcha:reset:limit:a@b.com", "1",
+                Duration.ofSeconds(60))).thenReturn(true);
+
+        service.sendReset(" A@B.COM ");
+
+        verify(redisService).set(eq("captcha:reset:a@b.com"), anyString(), eq(Duration.ofMinutes(5)));
+        verify(mailSender).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    @DisplayName("忘记密码验证码校验成功后删除独立 key")
+    void verifyResetConsumesCode() {
+        when(redisService.get("captcha:reset:a@b.com")).thenReturn("123456");
+
+        service.verifyReset("a@b.com", "123456");
+
+        verify(redisService).delete("captcha:reset:a@b.com");
+    }
 }

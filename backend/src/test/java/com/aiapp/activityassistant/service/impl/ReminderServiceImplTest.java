@@ -233,6 +233,56 @@ class ReminderServiceImplTest {
         assertEquals(1L, list.get(0).getId());
     }
 
+    @Test
+    @DisplayName("查询发给当前用户的提醒列表")
+    void listMineReturnsUserReminders() {
+        when(reminderMapper.selectList(any())).thenReturn(List.of(reminder(1L, CURRENT_USER_ID, 0)));
+
+        List<ReminderVO> list = service.listMine();
+
+        assertEquals(1, list.size());
+        assertEquals("活动提醒", list.get(0).getTitle());
+    }
+
+    @Test
+    @DisplayName("更新不存在的提醒抛 NOT_FOUND")
+    void updateMissingReminderThrowsNotFound() {
+        when(reminderMapper.selectById(99L)).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.update(99L, new ReminderUpdateDTO()));
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("非目标用户更新提醒需要管理权限")
+    void updateNonTargetChecksManagePermission() {
+        Reminder reminder = reminder(1L, 2L, 0);
+        reminder.setTargetUserId(2L);
+        when(reminderMapper.selectById(1L)).thenReturn(reminder);
+        ReminderUpdateDTO dto = new ReminderUpdateDTO();
+        dto.setTitle("新标题");
+
+        service.update(1L, dto);
+
+        verify(activityService).checkManage(10L, "reminder:manage");
+        assertEquals("新标题", reminder.getTitle());
+    }
+
+    @Test
+    @DisplayName("非待触发提醒不允许修改")
+    void updateNonPendingReminderIsRejected() {
+        Reminder reminder = reminder(1L, CURRENT_USER_ID, 1);
+        when(reminderMapper.selectById(1L)).thenReturn(reminder);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.update(1L, new ReminderUpdateDTO()));
+
+        assertEquals(ResultCode.REMINDER_NOT_CANCELLABLE.getCode(), exception.getCode());
+        verify(reminderMapper, never()).updateById(any(Reminder.class));
+    }
+
     private Reminder reminder(Long id, Long targetUserId, int status) {
         Reminder reminder = new Reminder();
         reminder.setId(id);

@@ -171,6 +171,22 @@ class FileDownloadServiceImplTest {
         assertFalse(names.contains("缺失.txt"));
     }
 
+    @Test
+    @DisplayName("非法 Range 会退化为全量 206 响应")
+    void malformedRangeReturnsFullContent() throws IOException {
+        Files.writeString(tempDir.resolve("test.txt"), CONTENT, StandardCharsets.UTF_8);
+        ActivityFile file = file("test.txt", "test.txt", "abc");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/files/download");
+        request.addHeader("Range", "bytes=abc-def");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.writeFile(file, request, response);
+
+        assertEquals(206, response.getStatus());
+        assertEquals("bytes 0-10/11", response.getHeader("Content-Range"));
+        assertArrayEquals(CONTENT.getBytes(StandardCharsets.UTF_8), response.getContentAsByteArray());
+    }
+
     private ActivityFile file(String storagePath, String name, String sha256) {
         ActivityFile file = new ActivityFile();
         file.setStoragePath(storagePath);

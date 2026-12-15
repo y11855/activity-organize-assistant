@@ -22,6 +22,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -165,6 +168,66 @@ class LogInterceptorTest {
         interceptor.afterCompletion(request, response, new Object(), null);
 
         assertEquals("1.2.3.4", captureLog().getIp());
+    }
+
+    @Test
+    @DisplayName("后台路径记录为审计日志，OPTIONS 预检不采集")
+    void recordsAuditAndSkipsOptions() {
+        MockHttpServletRequest auditRequest = request("GET", "/api/admin/users");
+        MockHttpServletResponse auditResponse = response(200);
+        interceptor.preHandle(auditRequest, auditResponse, new Object());
+        interceptor.afterCompletion(auditRequest, auditResponse, new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("audit", log.getLogType());
+
+        MockHttpServletRequest optionsRequest = request("OPTIONS", "/api/tasks");
+        interceptor.afterCompletion(optionsRequest, response(200), new Object(), null);
+        verify(logService, times(1)).saveAsync(any(SysLog.class));
+    }
+
+    @Test
+    @DisplayName("异常对象优先作为错误信息，查询串与请求体共同进入参数")
+    void recordsExceptionMessageAndRequestBody() {
+        MockHttpServletRequest request = request("POST", "/api/tasks");
+        request.setQueryString("a=1");
+        request.setAttribute(CachedBodyFilter.BODY_CONTENT_ATTRIBUTE, "{\"password\":\"secret\"}");
+        MockHttpServletResponse response = response(500);
+        interceptor.preHandle(request, response, new Object());
+
+        interceptor.afterCompletion(request, response, new Object(), new RuntimeException("boom"));
+
+        SysLog log = captureLog();
+        assertEquals("boom", log.getErrorMsg());
+        assertTrue(log.getRequestParams().contains("a=1"));
+        assertTrue(log.getRequestParams().contains("password"));
+    }
+
+    @Test
+    @DisplayName("登录日志缺少用户名时回退邮箱，非法用户 ID 不抛异常")
+    void loginLogFallsBackToEmailAndIgnoresInvalidId() {
+        MockHttpServletRequest request = request("POST", "/api/auth/login");
+        request.setAttribute(CachedBodyFilter.BODY_CONTENT_ATTRIBUTE, "{\"email\":\"a@b.com\"}");
+        request.setAttribute(LogResponseAdvice.RESPONSE_BODY_ATTRIBUTE, "{\"data\":{\"id\":\"abc\"}}");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("a@b.com", log.getUserName());
+        assertNull(log.getUserId());
+    }
+
+    @Test
+    @DisplayName("登录请求体格式错误只影响补充用户信息，不影响日志落库")
+    void malformedLoginBodyIsTolerated() {
+        MockHttpServletRequest request = request("POST", "/api/auth/login");
+        request.setAttribute(CachedBodyFilter.BODY_CONTENT_ATTRIBUTE, "not-json");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertNull(log.getUserName());
+        assertEquals("login", log.getLogType());
     }
 
     private MockHttpServletRequest request(String method, String uri) {
