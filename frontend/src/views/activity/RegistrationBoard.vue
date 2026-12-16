@@ -115,7 +115,7 @@ const STOP_WORDS = new Set([
 function tokenize(text: string): string[] {
   const tokens: string[] = []
   const segments = text
-    .replace(/[\s，。、；：！？""''（）()【】\[\]…,.!?;:/\\|~`@#$%^&*+=_-]+/g, ' ')
+    .replace(/[\s，。、；：！？""''（）()【】[\]…,.!?;:/\\|~`@#$%^&*+=_-]+/g, ' ')
     .split(' ')
   for (const segment of segments) {
     if (!segment) continue
