@@ -24,6 +24,7 @@ import java.util.zip.ZipInputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -185,6 +186,58 @@ class FileDownloadServiceImplTest {
         assertEquals(206, response.getStatus());
         assertEquals("bytes 0-10/11", response.getHeader("Content-Range"));
         assertArrayEquals(CONTENT.getBytes(StandardCharsets.UTF_8), response.getContentAsByteArray());
+    }
+
+    @Test
+    @DisplayName("没有 SHA-256 时不返回 ETag")
+    void fileWithoutShaHasNoEtag() throws IOException {
+        Files.writeString(tempDir.resolve("test.txt"), CONTENT, StandardCharsets.UTF_8);
+        ActivityFile file = file("test.txt", "test.txt", null);
+
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        service.writeFile(file, new MockHttpServletRequest("GET", "/api/files/download"), response);
+
+        assertEquals(200, response.getStatus());
+        assertNull(response.getHeader("ETag"));
+    }
+
+    @Test
+    @DisplayName("If-None-Match 不匹配时返回完整内容")
+    void etagMismatchReturnsFullContent() throws IOException {
+        Files.writeString(tempDir.resolve("test.txt"), CONTENT, StandardCharsets.UTF_8);
+        ActivityFile file = file("test.txt", "test.txt", "current");
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/files/download");
+        request.addHeader("If-None-Match", "\"stale\"");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.writeFile(file, request, response);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("\"current\"", response.getHeader("ETag"));
+    }
+
+    @Test
+    @DisplayName("无扩展名文件重复打包时也能生成唯一名称")
+    void zipRenamesDuplicatesWithoutExtension() throws IOException {
+        Files.writeString(tempDir.resolve("readme.txt"), "R", StandardCharsets.UTF_8);
+        List<ActivityFile> files = List.of(
+                file("readme.txt", "README", "a"),
+                file("readme.txt", "README", "a"),
+                file("readme.txt", "README", "a"));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        service.writeZip("打包.zip", files, response);
+
+        List<String> names = new ArrayList<>();
+        try (ZipInputStream zip = new ZipInputStream(
+                new ByteArrayInputStream(response.getContentAsByteArray()))) {
+            ZipEntry entry;
+            while ((entry = zip.getNextEntry()) != null) {
+                names.add(entry.getName());
+                zip.closeEntry();
+            }
+        }
+        assertEquals(List.of("README", "README(2)", "README(3)"), names);
     }
 
     private ActivityFile file(String storagePath, String name, String sha256) {

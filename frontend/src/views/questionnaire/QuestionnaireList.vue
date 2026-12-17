@@ -109,19 +109,30 @@ const searching = ref(false)
 const searchList = ref<ActivitySearchVO[]>([])
 const searchPage = ref(1)
 const searchTotal = ref(0)
+/** 每个搜索结果页对应的 search_after 游标；第 N 页使用第 N-1 页返回的游标 */
+const searchCursors = ref<Record<number, string>>({})
+/** 上一次搜索使用的每页条数，用于识别 page-size 变化后清空游标 */
+const lastSearchSize = ref(size.value)
 const searchMode = computed(() => searchedKeyword.value !== '')
 
 /** 按已提交的关键词执行检索，关键词为空时不会进入搜索态 */
 async function loadSearch() {
   searching.value = true
   try {
+    // 按页码顺序翻页时使用 search_after 游标；跳页没有游标则回退 page 分页
+    const cursor = searchPage.value > 1 ? searchCursors.value[searchPage.value] : undefined
     const res = await searchActivities({
       keyword: searchedKeyword.value,
       page: searchPage.value,
-      size: size.value
+      size: size.value,
+      ...(cursor ? { searchAfter: cursor } : {})
     })
     searchList.value = res.records
     searchTotal.value = res.total
+    lastSearchSize.value = size.value
+    if (res.searchAfter) {
+      searchCursors.value[searchPage.value + 1] = res.searchAfter
+    }
   } finally {
     searching.value = false
   }
@@ -136,6 +147,7 @@ function runSearch() {
   }
   searchedKeyword.value = kw
   searchPage.value = 1
+  searchCursors.value = {}
   loadSearch()
 }
 
@@ -145,10 +157,15 @@ function exitSearch() {
   searchedKeyword.value = ''
   searchList.value = []
   searchTotal.value = 0
+  searchCursors.value = {}
 }
 
 /** 搜索结果翻页 */
 function onSearchPageChange(page: number) {
+  // 每页条数变化后旧游标失效，重新从第 1 页开始
+  if (lastSearchSize.value !== size.value) {
+    searchCursors.value = {}
+  }
   searchPage.value = page
   loadSearch()
 }

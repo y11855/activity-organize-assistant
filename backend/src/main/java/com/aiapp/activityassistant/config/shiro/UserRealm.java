@@ -24,7 +24,7 @@ import java.util.Objects;
 /**
  * Shiro Realm：
  *
- *   认证：校验 Redis 中的登录 token（复用 {@link TokenService}），不引入额外会话存储
+ *   认证：校验 JWT 签名/过期与 Redis 会话（复用 {@link TokenService}），不引入额外会话存储
  *   授权：加载 RBAC 角色与权限；角色权限本身由 RbacService 做 Redis 缓存
  */
 @RequiredArgsConstructor

@@ -49,6 +49,10 @@ mybatis-plus:
 # 本地开发默认 uploads/（相对启动目录）；部署到外部 Tomcat 时用环境变量 UPLOAD_DIR 指定绝对路径，
 # 两个 Tomcat 实例必须指向同一个目录，否则 A 实例上传的图片 B 实例读不到
 app:
+  # JWT 签名密钥在 application-dev/prod.yml 中配置；生产必须通过 JWT_SECRET 提供共享密钥
+  jwt:
+    # JWT 绝对有效期（小时），默认 7 天；Redis 会话另有 24 小时空闲过期
+    expiration-hours: ${JWT_EXPIRATION_HOURS:168}
   upload-dir: ${UPLOAD_DIR:uploads}
   # 分片大小（字节）：大文件按此切分，默认 2MB
   chunk-size: 2097152

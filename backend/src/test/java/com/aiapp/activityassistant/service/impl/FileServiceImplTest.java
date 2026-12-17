@@ -33,6 +33,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -53,6 +54,8 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -430,6 +433,285 @@ class FileServiceImplTest {
 
         verify(fileMapper).insert(any(ActivityFile.class));
         verifyNoInteractions(messageService);
+    }
+
+    @Test
+    @DisplayName("读取上传文件头失败返回 SERVER_ERROR")
+    void uploadHeadReadFailureReturnsServerError() throws Exception {
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.isEmpty()).thenReturn(false);
+        when(file.getSize()).thenReturn((long) PNG.length);
+        when(file.getOriginalFilename()).thenReturn("photo.png");
+        when(file.getInputStream()).thenThrow(new IOException("read failed"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.upload(ACTIVITY_ID, null, null, file));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("保存文件时读取上传流失败返回 SERVER_ERROR")
+    void uploadStoreReadFailureReturnsServerError() throws Exception {
+        MultipartFile file = mock(MultipartFile.class);
+        when(file.isEmpty()).thenReturn(false);
+        when(file.getSize()).thenReturn((long) PNG.length);
+        when(file.getOriginalFilename()).thenReturn("photo.png");
+        when(file.getInputStream())
+                .thenReturn(new ByteArrayInputStream(PNG))
+                .thenThrow(new IOException("read failed"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.upload(ACTIVITY_ID, null, null, file));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("上传目录不可创建时初始化分片返回 SERVER_ERROR")
+    void initChunkStorageFailureReturnsServerError() throws Exception {
+        Path blocker = tempDir.resolve("not-a-directory");
+        Files.writeString(blocker, "blocked", StandardCharsets.UTF_8);
+        ReflectionTestUtils.setField(service, "uploadDir", blocker.toString());
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.initChunk(chunkDto(11L, "data.png")));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("分片目标不可写时上传分片返回 SERVER_ERROR")
+    void uploadChunkWriteFailureReturnsServerError() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        Path partPath = tempDir.resolve("chunks").resolve(init.getUploadId()).resolve("0.part");
+        Files.createDirectories(partPath);
+        byte[] part0 = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.uploadChunk(init.getUploadId(), 0, sha256(part0), chunk(part0)));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("合并目标目录不可创建时返回 SERVER_ERROR")
+    void mergeStorageFailureReturnsServerError() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        String uploadId = init.getUploadId();
+        service.uploadChunk(uploadId, 0, sha256(java.util.Arrays.copyOfRange(PNG, 0, 4)),
+                chunk(java.util.Arrays.copyOfRange(PNG, 0, 4)));
+        service.uploadChunk(uploadId, 1, sha256(java.util.Arrays.copyOfRange(PNG, 4, 8)),
+                chunk(java.util.Arrays.copyOfRange(PNG, 4, 8)));
+        service.uploadChunk(uploadId, 2, sha256(java.util.Arrays.copyOfRange(PNG, 8, 11)),
+                chunk(java.util.Arrays.copyOfRange(PNG, 8, 11)));
+        Files.writeString(tempDir.resolve("activity-files"), "blocked", StandardCharsets.UTF_8);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.merge(uploadId));
+
+        assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("活动成员 JSON 损坏时上传仍成功，只通知创建人")
+    void uploadToleratesMalformedMemberJson() {
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(activity(2L, "not-json", "元旦晚会"));
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(user(CURRENT_USER_ID, "李四"));
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, null, file);
+
+        verify(messageService).send(eq(2L), eq("活动文件上传提醒：元旦晚会"),
+                contains("李四 上传了活动文件"), eq(ACTIVITY_ID), eq(MessageType.FILE_UPLOAD));
+    }
+
+    @Test
+    @DisplayName("上传人姓名缺失时通知使用参与成员占位")
+    void uploadNotificationFallsBackToAnonymousUploader() {
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(activity(2L, null, "元旦晚会"));
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(null);
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, null, file);
+
+        verify(messageService).send(eq(2L), eq("活动文件上传提醒：元旦晚会"),
+                contains("参与成员 上传了活动文件"), eq(ACTIVITY_ID), eq(MessageType.FILE_UPLOAD));
+    }
+
+    @Test
+    @DisplayName("通知发送失败只告警，不影响文件上传")
+    void uploadNotificationFailureIsTolerated() {
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(activity(2L, null, "元旦晚会"));
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(user(CURRENT_USER_ID, "张三"));
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        doThrow(new RuntimeException("message down")).when(messageService)
+                .send(eq(2L), anyString(), anyString(), eq(ACTIVITY_ID), eq(MessageType.FILE_UPLOAD));
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        FileUploadVO result = service.upload(ACTIVITY_ID, null, null, file);
+
+        assertEquals("photo.png", result.getName());
+        verify(messageService).send(eq(2L), anyString(), anyString(), eq(ACTIVITY_ID),
+                eq(MessageType.FILE_UPLOAD));
+    }
+
+    @Test
+    @DisplayName("活动下没有文件时列表返回空集合")
+    void listByActivityReturnsEmptyWhenNoFiles() {
+        when(fileMapper.selectList(any())).thenReturn(List.of());
+
+        assertTrue(service.listByActivity(ACTIVITY_ID).isEmpty());
+        verify(activityService, times(2)).checkAccess(ACTIVITY_ID);
+    }
+
+    @Test
+    @DisplayName("物理文件删除失败仍然删除数据库记录")
+    void deleteToleratesPhysicalDeleteFailure() throws Exception {
+        Path path = tempDir.resolve("activity-files/202612/folder");
+        Files.createDirectories(path);
+        Files.writeString(path.resolve("child.txt"), "child", StandardCharsets.UTF_8);
+        ActivityFile file = activityFile(5L, CURRENT_USER_ID, "folder");
+        file.setStoragePath("activity-files/202612/folder");
+        when(fileMapper.selectById(5L)).thenReturn(file);
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+
+        service.delete(5L);
+
+        verify(fileMapper).deleteById(5L);
+    }
+
+    @Test
+    @DisplayName("空白文件说明保存为 null")
+    void uploadTrimsDescriptionToNull() {
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, "   ", file);
+
+        ArgumentCaptor<ActivityFile> captor = ArgumentCaptor.forClass(ActivityFile.class);
+        verify(fileMapper).insert(captor.capture());
+        assertNull(captor.getValue().getDescription());
+    }
+
+    @Test
+    @DisplayName("会话元数据读取失败返回 UPLOAD_SESSION_NOT_FOUND")
+    void chunkStatusToleratesUnreadableMeta() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        Path meta = tempDir.resolve("chunks").resolve(init.getUploadId()).resolve("meta.json");
+        Files.delete(meta);
+        Files.createDirectories(meta);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.chunkStatus(init.getUploadId()));
+
+        assertEquals(ResultCode.UPLOAD_SESSION_NOT_FOUND.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("分片目录不存在或残留分片不存在时安全返回")
+    void missingChunkDirectoryAndCleanupAreSafe() {
+        assertTrue(((List<?>) ReflectionTestUtils.invokeMethod(
+                service, "uploadedChunks", "missing", 3)).isEmpty());
+        ReflectionTestUtils.invokeMethod(service, "deleteChunkParts", "missing");
+    }
+
+    @Test
+    @DisplayName("上传人为空时列表仍能映射")
+    void listByActivityHandlesNullUploader() {
+        ActivityFile file = activityFile(1L, null, "null.txt");
+        when(fileMapper.selectList(any())).thenReturn(List.of(file));
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(activity(2L, null, "元旦晚会"));
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+
+        List<ActivityFileVO> files = service.listByActivity(ACTIVITY_ID);
+
+        assertEquals("", files.get(0).getUploaderName());
+        assertFalse(files.get(0).getCanDelete());
+    }
+
+    @Test
+    @DisplayName("原始文件名为空时拒绝无扩展名文件")
+    void uploadRejectsMissingOriginalFilename() {
+        MockMultipartFile file = new MockMultipartFile("file", null, "image/png", PNG);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.upload(ACTIVITY_ID, null, null, file));
+
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("磁盘文件头读取失败返回空数组，大小展示支持 GB")
+    void helperFallbacksForUnreadableHeadAndGigabyteSize() throws Exception {
+        Path directory = tempDir.resolve("a-directory");
+        Files.createDirectories(directory);
+
+        byte[] head = ReflectionTestUtils.invokeMethod(service, "headOf", directory);
+        assertEquals(0, head.length);
+        assertEquals("1GB", ReflectionTestUtils.invokeMethod(service, "readableSize", 1024L * 1024 * 1024));
+    }
+
+    @Test
+    @DisplayName("超长文件说明会截断到 500 字")
+    void uploadTruncatesLongDescription() {
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, "描".repeat(600), file);
+
+        ArgumentCaptor<ActivityFile> captor = ArgumentCaptor.forClass(ActivityFile.class);
+        verify(fileMapper).insert(captor.capture());
+        assertEquals(500, captor.getValue().getDescription().length());
+    }
+
+    @Test
+    @DisplayName("自定义名称为空白时沿用原始文件名")
+    void uploadUsesOriginalNameWhenDisplayNameBlank() {
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+        MockMultipartFile file = new MockMultipartFile("file", "photo.png", "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, "   ", null, file);
+
+        ArgumentCaptor<ActivityFile> captor = ArgumentCaptor.forClass(ActivityFile.class);
+        verify(fileMapper).insert(captor.capture());
+        assertEquals("photo.png", captor.getValue().getName());
+    }
+
+    @Test
+    @DisplayName("超长原始文件名只保留尾部 200 个字符")
+    void uploadSanitizesVeryLongFileName() {
+        when(mediaUrlSigner.sign(anyString())).thenReturn("/api/uploads/signed");
+        when(activityService.getById(ACTIVITY_ID)).thenReturn(null);
+        String longName = "a".repeat(240) + ".png";
+        MockMultipartFile file = new MockMultipartFile("file", longName, "image/png", PNG);
+
+        service.upload(ACTIVITY_ID, null, null, file);
+
+        ArgumentCaptor<ActivityFile> captor = ArgumentCaptor.forClass(ActivityFile.class);
+        verify(fileMapper).insert(captor.capture());
+        assertEquals(200, captor.getValue().getName().length());
+        assertTrue(captor.getValue().getName().endsWith(".png"));
+    }
+
+    @Test
+    @DisplayName("上传分片缺文件或缺少校验值都被拒绝")
+    void uploadChunkRejectsNullFileAndNullSha() throws Exception {
+        ChunkInitVO init = service.initChunk(chunkDto(11L, "data.png"));
+        byte[] part0 = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
+
+        BusinessException nullFile = assertThrows(BusinessException.class,
+                () -> service.uploadChunk(init.getUploadId(), 0, sha256(part0), null));
+        BusinessException nullSha = assertThrows(BusinessException.class,
+                () -> service.uploadChunk(init.getUploadId(), 0, null, chunk(part0)));
+
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), nullFile.getCode());
+        assertEquals(ResultCode.CHUNK_CHECKSUM_MISMATCH.getCode(), nullSha.getCode());
     }
 
     private ChunkInitDTO chunkDto(Long size, String name) {

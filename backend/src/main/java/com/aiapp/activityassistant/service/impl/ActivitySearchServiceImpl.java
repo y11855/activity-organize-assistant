@@ -1,10 +1,15 @@
 package com.aiapp.activityassistant.service.impl;
 
+import co.elastic.clients.elasticsearch._types.SortOptions;
+import co.elastic.clients.elasticsearch._types.SortOrder;
 import co.elastic.clients.elasticsearch._types.query_dsl.Operator;
 import co.elastic.clients.json.JsonData;
 import com.aiapp.activityassistant.common.dto.PageQuery;
 import com.aiapp.activityassistant.common.enums.ActivityTag;
+import com.aiapp.activityassistant.common.exception.BusinessException;
 import com.aiapp.activityassistant.common.result.PageVO;
+import com.aiapp.activityassistant.common.result.ResultCode;
+import com.aiapp.activityassistant.common.utils.SearchAfterCodec;
 import com.aiapp.activityassistant.entity.Activity;
 import com.aiapp.activityassistant.entity.ActivityDoc;
 import com.aiapp.activityassistant.entity.Questionnaire;
@@ -25,6 +30,7 @@ import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.data.elasticsearch.core.IndexOperations;
 import org.springframework.data.elasticsearch.client.elc.NativeQuery;
+import org.springframework.data.elasticsearch.client.elc.NativeQueryBuilder;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -51,6 +57,11 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
     private static final int STATUS_RUNNING = 2;
     /** ES 日期字段格式，与 ActivityDoc 的 DateFormat 一致 */
     private static final DateTimeFormatter ES_DATE = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+    /** search_after 联合排序：相关性优先，其次按稳定字段 sortId 升序 */
+    private static final SortOptions SORT_BY_SCORE =
+            SortOptions.of(s -> s.score(sc -> sc.order(SortOrder.Desc)));
+    private static final SortOptions SORT_BY_SORT_ID =
+            SortOptions.of(s -> s.field(f -> f.field("sortId").order(SortOrder.Asc)));
 
     private final ElasticsearchOperations elasticsearchOperations;
     private final ActivityMapper activityMapper;
@@ -73,8 +84,16 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
         if (kw.isEmpty()) {
             return PageVO.of(new ArrayList<>(), 0L, pageQuery.getPage(), pageQuery.getSize());
         }
+        // 游标非法时在 try 外抛业务异常，避免被当成 ES 故障静默回退到 LIKE
+        List<Object> searchAfter = null;
+        if (pageQuery.getSearchAfter() != null && !pageQuery.getSearchAfter().isBlank()) {
+            searchAfter = SearchAfterCodec.decode(pageQuery.getSearchAfter());
+            if (searchAfter == null) {
+                throw new BusinessException(ResultCode.PARAM_ERROR, "搜索游标无效，请重新搜索");
+            }
+        }
         try {
-            return searchFromEs(kw, pageQuery);
+            return searchFromEs(kw, pageQuery, searchAfter);
         } catch (Exception e) {
             log.warn("[搜索] Elasticsearch 不可用，回退数据库模糊查询: {}", e.getMessage());
             return searchFromDb(kw, pageQuery);
@@ -150,9 +169,10 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
      * Elasticsearch 检索：短语命中优先，其次按 IK 分词后的多字段匹配（标题 3 倍、标签 2 倍），
      * 并用 fuzziness 兜底少量错别字。
      */
-    private PageVO<ActivitySearchVO> searchFromEs(String keyword, PageQuery pageQuery) {
+    private PageVO<ActivitySearchVO> searchFromEs(String keyword, PageQuery pageQuery,
+            List<Object> searchAfter) {
         String now = LocalDateTime.now().format(ES_DATE);
-        NativeQuery query = NativeQuery.builder()
+        NativeQueryBuilder queryBuilder = NativeQuery.builder()
                 .withQuery(q -> q.bool(b -> {
                     // 短语完全命中标题/介绍时给额外权重，保证「荧光夜跑」排在零散命中之前
                     b.should(s -> s.matchPhrase(mp -> mp.field("title").query(keyword).boost(8f)));
@@ -182,11 +202,32 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
                             .minimumShouldMatch("1")));
                     return b;
                 }))
-                .withPageable(PageRequest.of((int) (pageQuery.getPage() - 1), pageQuery.getSize().intValue()))
-                .build();
+                // 稳定排序：相关性优先，sortId 兜底；search_after 必须依赖稳定排序
+                .withSort(SORT_BY_SCORE, SORT_BY_SORT_ID)
+                .withTrackTotalHits(true)
+                // 游标模式不再使用 from，避免深分页受 max_result_window 限制
+                .withPageable(PageRequest.of(
+                        searchAfter == null ? (int) (pageQuery.getPage() - 1) : 0,
+                        pageQuery.getSize().intValue()));
+        if (searchAfter != null) {
+            queryBuilder.withSearchAfter(searchAfter);
+        }
+        NativeQuery query = queryBuilder.build();
         SearchHits<ActivityDoc> hits = elasticsearchOperations.search(query, ActivityDoc.class);
-        List<ActivityDoc> docs = hits.getSearchHits().stream().map(SearchHit::getContent).toList();
-        return PageVO.of(enrich(docs), hits.getTotalHits(), pageQuery.getPage(), pageQuery.getSize());
+        List<SearchHit<ActivityDoc>> searchHits = hits.getSearchHits();
+        List<ActivityDoc> docs = searchHits.stream().map(SearchHit::getContent).toList();
+        PageVO<ActivitySearchVO> result =
+                PageVO.of(enrich(docs), hits.getTotalHits(), pageQuery.getPage(), pageQuery.getSize());
+        long consumed = (pageQuery.getPage() - 1) * pageQuery.getSize() + searchHits.size();
+        if (!searchHits.isEmpty() && consumed < hits.getTotalHits()) {
+            // 返回最后一条的 sort values，作为下一页 search_after 的游标
+            String nextCursor = SearchAfterCodec.encode(
+                    searchHits.get(searchHits.size() - 1).getSortValues());
+            if (nextCursor != null) {
+                result.setSearchAfter(nextCursor);
+            }
+        }
+        return result;
     }
 
     /**
@@ -241,6 +282,8 @@ public class ActivitySearchServiceImpl implements ActivitySearchService, Applica
     private ActivityDoc toDoc(Activity activity) {
         ActivityDoc doc = new ActivityDoc();
         BeanUtils.copyProperties(activity, doc);
+        // 稳定排序字段；_id 不适合作为字段排序
+        doc.setSortId(activity.getId() == null ? null : String.valueOf(activity.getId()));
         // 标题拼音供同音字容错检索（读数 -> 读书）
         doc.setTitlePinyin(activity.getTitle());
         doc.setTagName(ActivityTag.labelOf(activity.getTag()));

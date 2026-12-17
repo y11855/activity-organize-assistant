@@ -22,6 +22,8 @@ export interface PageQuery {
   page?: number
   /** 每页条数 */
   size?: number
+  /** search_after 深分页游标，首页不传；传上一页响应的 searchAfter */
+  searchAfter?: string
 }
 
 /** 统一分页响应结构 */
@@ -34,6 +36,8 @@ export interface PageVO<T> {
   page: number
   /** 每页条数 */
   size: number
+  /** search_after 深分页游标：下一页请求时原样回传 */
+  searchAfter?: string
 }
 
 /** 活动创建请求 */

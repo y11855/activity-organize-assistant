@@ -283,6 +283,100 @@ class ReminderServiceImplTest {
         verify(reminderMapper, never()).updateById(any(Reminder.class));
     }
 
+    @Test
+    @DisplayName("创建提醒保留显式指定的目标用户")
+    void createKeepsExplicitTargetUser() {
+        ReminderCreateDTO dto = new ReminderCreateDTO();
+        dto.setActivityId(10L);
+        dto.setTargetUserId(2L);
+        dto.setTitle("给成员");
+        dto.setTriggerTime(FUTURE);
+
+        service.create(dto);
+
+        ArgumentCaptor<Reminder> captor = ArgumentCaptor.forClass(Reminder.class);
+        verify(reminderMapper).insert(captor.capture());
+        assertEquals(2L, captor.getValue().getTargetUserId());
+    }
+
+    @Test
+    @DisplayName("取消不存在的提醒返回 NOT_FOUND")
+    void cancelMissingReminderThrowsNotFound() {
+        when(reminderMapper.selectById(99L)).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.cancel(99L));
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("目标用户为空的提醒需要活动管理权限才能取消")
+    void cancelReminderWithoutTargetChecksManage() {
+        Reminder reminder = reminder(1L, null, 0);
+        when(reminderMapper.selectById(1L)).thenReturn(reminder);
+
+        service.cancel(1L);
+
+        verify(activityService).checkManage(10L, "reminder:manage");
+        assertEquals(2, reminder.getStatus());
+    }
+
+    @Test
+    @DisplayName("状态为空的提醒不可取消")
+    void cancelReminderWithNullStatusIsRejected() {
+        Reminder reminder = reminder(1L, CURRENT_USER_ID, 0);
+        reminder.setStatus(null);
+        when(reminderMapper.selectById(1L)).thenReturn(reminder);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.cancel(1L));
+
+        assertEquals(ResultCode.REMINDER_NOT_CANCELLABLE.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("只更新提醒内容也能重新生成幂等键")
+    void updateContentOnlyRegeneratesKey() {
+        Reminder reminder = reminder(1L, CURRENT_USER_ID, 0);
+        when(reminderMapper.selectById(1L)).thenReturn(reminder);
+        ReminderUpdateDTO dto = new ReminderUpdateDTO();
+        dto.setContent("新的提醒内容");
+
+        service.update(1L, dto);
+
+        assertEquals("新的提醒内容", reminder.getContent());
+        verify(reminderMapper).updateById(reminder);
+    }
+
+    @Test
+    @DisplayName("发送成功但活动不存在时仍更新提醒且不发布事件")
+    void triggerSuccessWithoutActivitySkipsEvent() {
+        Reminder reminder = reminder(1L, CURRENT_USER_ID, 0);
+        reminder.setContent(null);
+        reminder.setTargetUserName(null);
+        when(reminderMapper.selectList(any())).thenReturn(List.of(reminder));
+        when(toolDispatcher.dispatch(anyLong(), eq("message"), anyMap()))
+                .thenReturn(ToolResult.ok("sent"));
+
+        service.triggerDueReminders();
+
+        assertEquals(1, reminder.getStatus());
+        verify(reminderMapper).updateById(reminder);
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    @DisplayName("没有到期提醒时不调用工具也不更新记录")
+    void triggerEmptyDueListDoesNothing() {
+        when(reminderMapper.selectList(any())).thenReturn(List.of());
+
+        service.triggerDueReminders();
+
+        verifyNoInteractions(toolDispatcher, eventPublisher);
+        verify(reminderMapper, never()).updateById(any(Reminder.class));
+    }
+
     private Reminder reminder(Long id, Long targetUserId, int status) {
         Reminder reminder = new Reminder();
         reminder.setId(id);

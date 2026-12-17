@@ -134,6 +134,20 @@ npm run dev                  # http://localhost:5173
 
 > 全局搜索使用 MySQL FULLTEXT + ngram 索引，应用启动时会自动检查并创建；如果数据库账号没有 DDL 权限，可让 DBA 手动执行 [upgrade-2026-12-07-fulltext-search.sql](backend/db/upgrade-2026-12-07-fulltext-search.sql)，未创建索引时搜索会自动降级为 LIKE，不影响使用。
 
+## Docker 一键启动
+
+需要本机已安装 Docker Desktop + Docker Compose：
+
+```powershell
+.\scripts\docker-up.ps1
+# 或：powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\docker-up.ps1
+# 或：docker compose up -d --build
+```
+
+启动后访问 http://localhost。环境包含 MySQL、Redis、Kafka、Elasticsearch（IK + pinyin）、两个后端实例和 Nginx（静态托管、`/api/` 反代、`least_conn` 负载均衡、WebSocket 转发）。
+
+详细说明、端口、验证命令和常见问题见 [docker/README.md](docker/README.md)。首次构建需要下载 Maven/npm 依赖和 ES 插件；演示数据（活动、问卷、任务等）需在界面中准备或另行导入。
+
 ## 测试
 
 ```bash
@@ -158,6 +172,7 @@ npm test
 | --- | --- | --- |
 | `MYSQL_URL` / `MYSQL_USER` / `MYSQL_PASSWORD` | ✅ | 数据库连接 |
 | `REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` | ✅ | Redis 连接 |
+| `JWT_SECRET` | ✅（生产） | JWT 签名密钥，至少 32 字节，多实例共享 |
 | `OPENAI_API_KEY` / `DASHSCOPE_API_KEY` | 二选一 | 大模型密钥 |
 
 通过 `activity-assistant.ai.provider` 切换：`openai` / `qwen` / `ollama`。

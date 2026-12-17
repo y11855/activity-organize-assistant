@@ -1,5 +1,6 @@
 package com.aiapp.activityassistant.common.result;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -26,6 +27,14 @@ public class PageVO<T> implements Serializable {
 
     /** 每页条数 */
     private Integer size;
+
+    /**
+     * search_after 深分页游标：下一页请求时回传；没有下一游标时为 null。
+     *
+     * 目前只有活动搜索（ES）返回，其余分页接口不返回该字段。
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String searchAfter;
 
     /** 默认空分页：避免接口返回 null 导致前端渲染异常 */
     public PageVO() {

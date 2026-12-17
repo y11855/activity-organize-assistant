@@ -21,6 +21,7 @@ import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -97,5 +98,58 @@ class ChatSocketHandlerTest {
         handler.broadcast(10L, new ChatMessageVO());
 
         verify(stringRedisTemplate, never()).convertAndSend(eq("activity:chat:channel:10"), any());
+    }
+
+    @Test
+    @DisplayName("未知房间的连接关闭和消息推送都是安全的空操作")
+    void unknownRoomCloseAndPushAreIgnored() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 99L);
+        when(firstSession.getAttributes()).thenReturn(attributes);
+        handler.afterConnectionClosed(firstSession, CloseStatus.NORMAL);
+        when(redisMessage.getChannel()).thenReturn(
+                "activity:chat:channel:99".getBytes(StandardCharsets.UTF_8));
+        when(redisMessage.getBody()).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
+
+        handler.onMessage(redisMessage, null);
+
+        verify(firstSession, never()).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    @DisplayName("推送时剔除已关闭连接，最后一条连接关闭后移除空房间")
+    void closedSessionsAndEmptyRoomsAreRemoved() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 10L);
+        when(firstSession.getAttributes()).thenReturn(attributes);
+        when(firstSession.isOpen()).thenReturn(false);
+        handler.afterConnectionEstablished(firstSession);
+        when(redisMessage.getChannel()).thenReturn(
+                "activity:chat:channel:10".getBytes(StandardCharsets.UTF_8));
+        when(redisMessage.getBody()).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
+
+        handler.onMessage(redisMessage, null);
+        handler.afterConnectionClosed(firstSession, CloseStatus.NORMAL);
+
+        verify(firstSession, never()).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    @DisplayName("单条连接发送失败不会中断其他连接的推送")
+    void sendFailureIsSwallowed() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 10L);
+        attributes.put(ChatSocketHandler.ATTR_USER_ID, 1L);
+        when(firstSession.getAttributes()).thenReturn(attributes);
+        when(firstSession.isOpen()).thenReturn(true);
+        doThrow(new IOException("connection reset")).when(firstSession).sendMessage(any(TextMessage.class));
+        handler.afterConnectionEstablished(firstSession);
+        when(redisMessage.getChannel()).thenReturn(
+                "activity:chat:channel:10".getBytes(StandardCharsets.UTF_8));
+        when(redisMessage.getBody()).thenReturn("{}".getBytes(StandardCharsets.UTF_8));
+
+        handler.onMessage(redisMessage, null);
+
+        verify(firstSession).sendMessage(any(TextMessage.class));
     }
 }

@@ -23,7 +23,7 @@ import java.util.Map;
 /**
  * Shiro 2.0 鉴权配置（适配 Spring Boot 3 / Jakarta EE 9+）。
  *
- * 认证：{@link BearerTokenFilter} 解析 Bearer token，交给 {@link UserRealm} 校验 Redis 会话，
+ * 认证：{@link BearerTokenFilter} 解析 Bearer token，交给 {@link UserRealm} 校验 JWT 与 Redis 会话，
  * 全程不创建 Shiro Session（无状态）。
  * 授权：{@code @RequiresPermissions} 方法级鉴权，权限来自 RBAC 五表，
  * 数据级权限（活动创建者 / manage 权限）仍由业务层 checkAccess / checkManage 负责。

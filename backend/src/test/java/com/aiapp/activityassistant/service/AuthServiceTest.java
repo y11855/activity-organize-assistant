@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 
 import java.util.List;
 
@@ -355,6 +356,173 @@ class AuthServiceTest {
 
         assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
         verify(emailCodeService, never()).verify(any(), any());
+    }
+
+    @Test
+    @DisplayName("邮箱已绑定时登录验证码正常发信")
+    void sendLoginCodeSendsForActiveAccount() {
+        when(userService.getByEmail("admin@example.com"))
+                .thenReturn(user(1L, "admin", PASSWORD_HASH, 1));
+
+        authService.sendLoginCode("admin@example.com", "127.0.0.1");
+
+        verify(emailCodeService).checkIpLimit("login", "127.0.0.1");
+        verify(emailCodeService).send("admin@example.com");
+    }
+
+    @Test
+    @DisplayName("绑定验证码在当前用户不存在时返回未授权")
+    void sendBindCodeRejectsMissingCurrentUser() {
+        when(userService.getByEmail("new@example.com")).thenReturn(null);
+        when(userService.getById(1L)).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.sendBindCode(1L, "new@example.com"));
+
+        assertEquals(ResultCode.UNAUTHORIZED.getCode(), exception.getCode());
+        verify(emailCodeService, never()).send(any());
+    }
+
+    @Test
+    @DisplayName("绑定邮箱时当前用户不存在返回未授权")
+    void bindEmailRejectsMissingCurrentUser() {
+        EmailLoginDTO dto = new EmailLoginDTO();
+        dto.setEmail("new@example.com");
+        dto.setCode("123456");
+        when(userService.getByEmail("new@example.com")).thenReturn(null);
+        when(userService.getById(1L)).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.bindEmail(1L, dto));
+
+        assertEquals(ResultCode.UNAUTHORIZED.getCode(), exception.getCode());
+        verify(emailCodeService).verify("new@example.com", "123456");
+    }
+
+    @Test
+    @DisplayName("重置密码验证码对未绑定或禁用账号静默跳过")
+    void sendResetCodeSkipsUnavailableAccounts() {
+        when(userService.getByEmail("none@example.com")).thenReturn(null);
+        when(userService.getByEmail("disabled@example.com"))
+                .thenReturn(user(2L, "disabled", PASSWORD_HASH, 0));
+
+        authService.sendResetCode("none@example.com", "1.2.3.4");
+        authService.sendResetCode("disabled@example.com", "1.2.3.4");
+
+        verify(emailCodeService, never()).sendReset(any());
+    }
+
+    @Test
+    @DisplayName("重置密码时邮箱未绑定返回 EMAIL_NOT_BOUND")
+    void resetPasswordRejectsUnboundEmail() {
+        ResetPasswordByEmailDTO dto = new ResetPasswordByEmailDTO();
+        dto.setEmail("none@example.com");
+        dto.setCode("123456");
+        dto.setPassword("cipher");
+        when(userService.getByEmail("none@example.com")).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.resetPasswordByEmailCode(dto));
+
+        assertEquals(ResultCode.EMAIL_NOT_BOUND.getCode(), exception.getCode());
+        verify(emailCodeService, never()).verifyReset(any(), any());
+    }
+
+    @Test
+    @DisplayName("注册时邮箱已被占用会返回重复错误")
+    void registerDuplicateEmailIsRejected() {
+        RegisterDTO dto = new RegisterDTO();
+        dto.setUsername("newuser");
+        dto.setPassword("cipher");
+        dto.setEmail("used@example.com");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("abc12345");
+        when(userService.getByUsername("newuser")).thenReturn(null);
+        when(userService.getByEmail("used@example.com")).thenReturn(user(2L, "other", PASSWORD_HASH, 1));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.register(dto));
+
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+        verify(userService, never()).save(any(User.class));
+    }
+
+    @Test
+    @DisplayName("注册未填昵称时使用用户名，保存冲突时返回重复错误")
+    void registerDefaultsNicknameAndHandlesUniqueKeyConflict() {
+        RegisterDTO dto = new RegisterDTO();
+        dto.setUsername("auto");
+        dto.setPassword("cipher");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("abc12345");
+        when(userService.getByUsername("auto")).thenReturn(null);
+        when(userService.save(any(User.class))).thenAnswer(invocation -> {
+            User saved = invocation.getArgument(0);
+            saved.setId(9L);
+            return true;
+        });
+        when(tokenService.issue(9L)).thenReturn("new-token");
+
+        LoginVO created = authService.register(dto);
+        assertEquals("auto", created.getNickname());
+
+        when(userService.getByUsername("auto2")).thenReturn(null);
+        dto.setUsername("auto2");
+        when(userService.save(any(User.class))).thenThrow(new DuplicateKeyException("dup"));
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.register(dto));
+        assertEquals(ResultCode.RESOURCE_DUPLICATE.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("查询当前用户成功时返回角色与权限信息")
+    void currentUserReturnsProfile() {
+        User user = user(1L, "admin", PASSWORD_HASH, 1);
+        when(userService.getById(1L)).thenReturn(user);
+        when(rbacService.listRoleCodes(1L)).thenReturn(List.of("admin"));
+        when(rbacService.listRoleNames(1L)).thenReturn(List.of("系统管理员"));
+        when(rbacService.listPermissionCodes(1L)).thenReturn(List.of("activity:view"));
+
+        LoginVO vo = authService.currentUser(1L);
+
+        assertEquals("admin", vo.getUsername());
+        assertEquals(List.of("admin"), vo.getRoles());
+        assertEquals("activity:view", vo.getPermissions().get(0));
+    }
+
+    @Test
+    @DisplayName("用户名不存在时登录返回统一的用户名或密码错误")
+    void loginUnknownUserIsRejected() {
+        LoginDTO dto = loginDto("ghost", "cipher");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("123456");
+        when(userService.getByUsername("ghost")).thenReturn(null);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> authService.login(dto));
+
+        assertEquals(ResultCode.LOGIN_FAILED.getCode(), exception.getCode());
+        verify(tokenService, never()).issue(anyLong());
+    }
+
+    @Test
+    @DisplayName("注册时空白邮箱按未填写处理，空白昵称回退用户名")
+    void registerTreatsBlankEmailAndNicknameAsEmpty() {
+        RegisterDTO dto = new RegisterDTO();
+        dto.setUsername("blank-profile");
+        dto.setPassword("cipher");
+        dto.setEmail("   ");
+        dto.setNickname("   ");
+        when(loginCryptoService.decrypt("cipher")).thenReturn("abc12345");
+        when(userService.getByUsername("blank-profile")).thenReturn(null);
+        when(userService.save(any(User.class))).thenAnswer(invocation -> {
+            User saved = invocation.getArgument(0);
+            saved.setId(9L);
+            return true;
+        });
+
+        LoginVO vo = authService.register(dto);
+
+        assertEquals("blank-profile", vo.getNickname());
+        verify(userService, never()).getByEmail(any());
     }
 
     private LoginDTO loginDto(String username, String password) {

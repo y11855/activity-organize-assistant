@@ -70,11 +70,23 @@ type DebouncedFn<T extends (...args: any[]) => any> = ((...args: Parameters<T>) 
   cancel: () => void
 }
 
-/** 事件防抖：wait 毫秒内的重复触发只执行最后一次，返回值带 cancel() 用于组件卸载时清理 */
+/**
+ * 事件防抖：wait 毫秒内的重复触发只执行最后一次，返回值带 cancel() 用于组件卸载时清理。
+ *
+ * 【答辩·防抖】原理：用闭包保存一个定时器句柄，每次触发都"清掉旧的 + 重设定时器"，
+ * 只有最后一次触发后静默 wait 毫秒才真正执行 —— 用户手抖连点 5 次，接口只打 1 次。
+ *
+ * 【答辩·防抖】和节流的区别：防抖只执行最后一次（适合"提交一次"的意图）；
+ * 节流是固定间隔执行一次（适合滚动、拖拽这类高频连续事件）。本项目按钮提交场景一律用防抖。
+ *
+ * 【答辩·防抖】泛型 T 是为了保留原函数的参数类型，调用处不会退化成 any。
+ */
 export function debounce<T extends (...args: any[]) => any>(fn: T, wait = 300): DebouncedFn<T> {
+  // 闭包变量：每个 debounce() 调用都有自己独立的 timer，互不干扰
   let timer: ReturnType<typeof setTimeout> | null = null
 
   const debounced = ((...args: Parameters<T>) => {
+    // 【答辩·防抖】核心一行：先清掉上一个定时器，等于把倒计时重置
     if (timer) clearTimeout(timer)
     timer = setTimeout(() => {
       fn(...args)
@@ -82,6 +94,8 @@ export function debounce<T extends (...args: any[]) => any>(fn: T, wait = 300): 
     }, wait)
   }) as DebouncedFn<T>
 
+  // 【答辩·防抖】cancel 用于组件卸载时主动清理：setTimeout 里的回调可能在组件销毁后才触发，
+  // 那时再改响应式数据会告警/报错。函数在 JS 里也是对象，所以能挂属性（交叉类型 & 实现）。
   debounced.cancel = () => {
     if (timer) {
       clearTimeout(timer)

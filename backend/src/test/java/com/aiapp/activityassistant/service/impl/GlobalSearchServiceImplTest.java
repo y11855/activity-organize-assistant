@@ -241,4 +241,82 @@ class GlobalSearchServiceImplTest {
             assertNotNull(ReflectionTestUtils.invokeMethod(service, "reminderStatusLabel", status));
         }
     }
+
+    @Test
+    void taskFullTextZeroResultRetriesLikeAndShowsDeadline() {
+        UserContext.setCurrentUser(USER_ID, List.of("member"), List.of("task:view"));
+        String keyword = "采购";
+        when(fullTextIndexInitializer.isReady("task_assignment")).thenReturn(true);
+        when(globalSearchMapper.countTasks(keyword, USER_ID, true)).thenReturn(0L);
+        when(globalSearchMapper.countTasks(keyword, USER_ID, false)).thenReturn(2L);
+        TaskAssignment task = new TaskAssignment();
+        task.setId(1L);
+        task.setTitle("采购物资");
+        task.setStatus(0);
+        task.setDeadline(LocalDateTime.of(2026, 12, 20, 18, 0));
+        when(globalSearchMapper.searchTasks(keyword, USER_ID, false, 0L, 10))
+                .thenReturn(List.of(task));
+
+        GlobalSearchVO result = service.search(keyword, "task", new PageQuery());
+
+        assertEquals(2, result.getTotal());
+        assertEquals("task", result.getGroups().get(0).getType());
+        assertTrue(result.getGroups().get(0).getItems().get(0).getMeta().contains("截止"));
+        verify(globalSearchMapper).countTasks(keyword, USER_ID, false);
+        verify(globalSearchMapper).searchTasks(keyword, USER_ID, false, 0L, 10);
+    }
+
+    @Test
+    void reminderMetaShowsTriggerTime() {
+        String keyword = "提醒";
+        when(globalSearchMapper.countReminders(keyword, USER_ID, false)).thenReturn(1L);
+        Reminder reminder = new Reminder();
+        reminder.setId(4L);
+        reminder.setTitle("活动提醒");
+        reminder.setStatus(0);
+        reminder.setTriggerTime(LocalDateTime.of(2026, 12, 20, 17, 0));
+        when(globalSearchMapper.searchReminders(keyword, USER_ID, false, 0L, 10))
+                .thenReturn(List.of(reminder));
+
+        GlobalSearchVO result = service.search(keyword, "reminder", new PageQuery());
+
+        assertTrue(result.getGroups().get(0).getItems().get(0).getMeta().contains("触发时间"));
+    }
+
+    @Test
+    void nullTypeAndPagingFallBackToDefaultsWithoutQuerying() {
+        GlobalSearchVO result = service.search("   ", null, null);
+
+        assertEquals("all", result.getType());
+        assertEquals(0, result.getTotal());
+        verifyNoInteractions(globalSearchMapper, fullTextIndexInitializer);
+    }
+
+    @Test
+    void unpublishedFeedbackQuestionnaireRoutesToQuestionnaireList() {
+        Questionnaire questionnaire = new Questionnaire();
+        questionnaire.setId(200L);
+        questionnaire.setTitle("活动反馈");
+        questionnaire.setStatus(0);
+        questionnaire.setType(2);
+        when(globalSearchMapper.countQuestionnaires("反馈", USER_ID, false)).thenReturn(1L);
+        when(globalSearchMapper.searchQuestionnaires("反馈", USER_ID, false, 0L, 10))
+                .thenReturn(List.of(questionnaire));
+
+        GlobalSearchVO result = service.search("反馈", "questionnaire", new PageQuery());
+
+        GlobalSearchVO.Item item = result.getGroups().get(0).getItems().get(0);
+        assertEquals("/questionnaires", item.getRoute());
+        assertTrue(item.getMeta().contains("活动反馈问卷"));
+    }
+
+    @Test
+    void nullKeywordAndBlankTypeAreNormalizedWithoutQuerying() {
+        GlobalSearchVO result = service.search(null, "   ", null);
+
+        assertEquals("", result.getKeyword());
+        assertEquals("all", result.getType());
+        assertEquals(0, result.getTotal());
+        verifyNoInteractions(globalSearchMapper, fullTextIndexInitializer);
+    }
 }

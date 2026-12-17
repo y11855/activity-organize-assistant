@@ -21,6 +21,15 @@ public class PageQuery {
     private Long size = 10L;
 
     /**
+     * search_after 深分页游标。
+     *
+     * <p>首页不传；后续页传上一页响应的 searchAfter。只有活动搜索（ES）使用，
+     * 其他分页接口继续按 page 查询。</p>
+     */
+    @Schema(description = "search_after 深分页游标，首页不传；传上一页响应的 searchAfter")
+    private String searchAfter;
+
+    /**
      * 页码兜底：空值或非法值统一按第 1 页处理。
      *
      * 重写 Lombok 生成的 getter，保证控制器拿到的一定是合法页码，无需逐个接口校验。

@@ -16,6 +16,9 @@ public interface ActivitySearchService {
     /**
      * 按关键词搜索可报名活动（标题、介绍、描述、地点、标签）。
      *
+     * <p>ES 正常时按 _score + sortId 稳定排序；query.searchAfter 非空时走
+     * search_after 深分页，响应里的 searchAfter 是下一页游标。ES 异常时回退数据库模糊查询。</p>
+     *
      * @param keyword 用户输入的关键词，为空时返回空列表
      */
     PageVO<ActivitySearchVO> search(String keyword, PageQuery query);

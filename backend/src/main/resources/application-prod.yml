@@ -9,6 +9,7 @@
 # 部署检查清单（缺一不可）：
 #   - MySQL / Redis / Kafka / Elasticsearch 必须启用认证并做网络隔离，禁止直接暴露公网；
 #   - JASYPT_ENCRYPTOR_PASSWORD 由密钥管理系统下发，禁止写入配置文件或脚本；
+#   - JWT_SECRET 至少 32 字节，多实例共享；禁止使用开发默认值；
 #   - APP_CORS_ORIGINS 只填真实前端域名；APP_TRUST_PROXY 仅当前置受信代理时才设为 true；
 #   - 数据库初始化不要直接执行带演示账号的 init.sql，admin 初始口令会在启动时被自动更换。
 spring:
@@ -106,6 +107,9 @@ logging:
     com.aiapp.activityassistant: info
 
 app:
+  # JWT 签名密钥：生产必须由环境变量提供，多实例保持一致
+  jwt:
+    secret: ${JWT_SECRET}
   # 上传地址签名密钥：生产必须由环境变量提供，且多实例保持一致
   media:
     sign-secret: ${APP_MEDIA_SIGN_SECRET}

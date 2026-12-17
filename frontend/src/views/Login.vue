@@ -51,6 +51,8 @@ const createCountdown = (total = 60) => {
 const { seconds: countdown, start: startCodeCountdown, stop: stopCodeCountdown } = createCountdown()
 
 // 加载图形验证码：key 与图片由后端同时下发，点击图片可刷新
+// 【答辩·验证码】后端只返回 key + 图片 base64，答案存在 Redis 里 —— 前端拿不到答案，
+// 唯一的途径是"看图识别"。图片用 data URI 直接给 <img>，不额外发请求。
 const loadCaptcha = async () => {
   try {
     const res = await getCaptcha()
@@ -82,6 +84,11 @@ const onSendCode = async () => {
 }
 
 /** 密码登录：前端 RSA 加密密码后提交，失败时刷新图形验证码 */
+// 【答辩·防抖】500ms 防抖：登录是全项目最"贵"的请求（先取 RSA 公钥 + 非对称加密 + 一次登录请求），
+// 窗口比其它按钮的 300ms 更大，避免用户连点时打出多串并发请求。
+// 【答辩·密码加密】加密失败的 catch 里直接 return，不发登录请求 —— 绝不降级明文。
+// 【答辩·验证码】登录失败的 catch 里调 loadCaptcha()：图形码是"一次性消费"，失败时它已被删除，
+// 不刷新的话用户第二次提交必然报"验证码已过期"。
 const onPwdLogin = debounce(async () => {
   if (!pwdForm.value.username || !pwdForm.value.password || !pwdForm.value.captchaCode) {
     ElMessage.warning('请输入用户名、密码和验证码')

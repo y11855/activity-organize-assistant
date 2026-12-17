@@ -98,6 +98,11 @@ logging:
   level:
     com.aiapp.activityassistant: debug
 
+app:
+  jwt:
+    # 本地开发默认密钥，仅用于调试；生产必须通过 JWT_SECRET 覆盖（至少 32 字节）
+    secret: ${JWT_SECRET:dev-only-jwt-secret-please-change-in-production-2026-32bytes}
+
 # 开发环境打开接口文档，便于联调；生产由 application-prod.yml 关闭
 knife4j:
   enable: true

@@ -56,6 +56,10 @@ export const useUserStore = defineStore('user', {
     }
   },
   // 会话存 sessionStorage：每个标签页一份登录态，同窗口多标签可分别登录不同账号
+  // 【答辩·鉴权】为什么不用 localStorage：localStorage 同源共享，两个标签页会互相覆盖登录态；
+  // sessionStorage 按标签页隔离，正好能"标签 A 登 admin、标签 B 登 member"做权限对比演示。
+  // 【答辩·鉴权】persist 把 token/userInfo 序列化存进去，刷新页面自动恢复，不用重新登录。
+  // 【答辩·鉴权】真实安全边界在后端：这里存的东西只是"请求时带上"，改了本地 state 也拿不到真权限。
   persist: {
     // 存储键名，避免与其他应用或旧版本数据冲突
     key: 'activity-assistant-user',

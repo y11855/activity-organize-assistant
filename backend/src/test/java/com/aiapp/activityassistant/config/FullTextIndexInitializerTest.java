@@ -77,4 +77,35 @@ class FullTextIndexInitializerTest {
         assertFalse(initializer.isReady("task_assignment"));
         assertFalse(initializer.isReady("reminder"));
     }
+
+    @Test
+    void concurrentCreationIsRecognizedAfterAlterFailure() {
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), anyString(), anyString()))
+                .thenReturn(0, 1, 0, 1, 0, 1, 0, 1);
+        doThrow(new RuntimeException("duplicate index"))
+                .when(jdbcTemplate).execute(anyString());
+
+        initializer.run(mock(ApplicationArguments.class));
+
+        assertTrue(initializer.isReady("activity"));
+        assertTrue(initializer.isReady("questionnaire"));
+        assertTrue(initializer.isReady("task_assignment"));
+        assertTrue(initializer.isReady("reminder"));
+    }
+
+    @Test
+    void probeFailureDuringAlterFallbackStillDegrades() {
+        when(jdbcTemplate.queryForObject(anyString(), eq(Integer.class), anyString(), anyString()))
+                .thenReturn(0)
+                .thenThrow(new RuntimeException("database unavailable"));
+        doThrow(new RuntimeException("no DDL permission"))
+                .when(jdbcTemplate).execute(anyString());
+
+        initializer.run(mock(ApplicationArguments.class));
+
+        assertFalse(initializer.isReady("activity"));
+        assertFalse(initializer.isReady("questionnaire"));
+        assertFalse(initializer.isReady("task_assignment"));
+        assertFalse(initializer.isReady("reminder"));
+    }
 }

@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -228,6 +229,180 @@ class LogInterceptorTest {
         SysLog log = captureLog();
         assertNull(log.getUserName());
         assertEquals("login", log.getLogType());
+    }
+
+    @Test
+    @DisplayName("邮箱验证码登录记录中文操作名，空请求体和坏响应体都能容错")
+    void emailCodeLoginHandlesMissingBodyAndMalformedResponse() {
+        MockHttpServletRequest request = request("POST", "/api/auth/login-by-email-code");
+        request.setAttribute(LogResponseAdvice.RESPONSE_BODY_ATTRIBUTE, "not-json");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("login", log.getLogType());
+        assertEquals("邮箱验证码登录", log.getOperation());
+        assertNull(log.getUserName());
+        assertNull(log.getUserId());
+    }
+
+    @Test
+    @DisplayName("带 ID 的接口和末尾斜杠路径能匹配到细化模块")
+    void regexModuleRuleToleratesTrailingSlash() {
+        MockHttpServletRequest request = request("GET", "/api/activities/123/files/");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("活动资料", log.getModule());
+    }
+
+    @Test
+    @DisplayName("日志采集发生异常时只告警，不影响业务请求")
+    void logServiceFailureIsSwallowed() {
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+        doThrow(new RuntimeException("database down")).when(logService).saveAsync(any(SysLog.class));
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        verify(logService).saveAsync(any(SysLog.class));
+    }
+
+    @Test
+    @DisplayName("删除日志接口归类为审计日志")
+    void deleteLogsIsAudit() {
+        MockHttpServletRequest request = request("DELETE", "/api/logs");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        assertEquals("audit", captureLog().getLogType());
+    }
+
+    @Test
+    @DisplayName("没有 context-path 时路径保持原样")
+    void emptyContextPathUsesFullRequestUri() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/tasks");
+        request.setRemoteAddr("10.0.0.1");
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("/tasks", log.getRequestUri());
+        assertEquals("任务", log.getModule());
+    }
+
+    @Test
+    @DisplayName("异常消息为空时使用异常类型名作为错误信息")
+    void exceptionWithoutMessageUsesClassName() {
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+        interceptor.preHandle(request, response(500), new Object());
+        interceptor.afterCompletion(request, response(500), new Object(), new RuntimeException());
+
+        assertEquals("RuntimeException", captureLog().getErrorMsg());
+    }
+
+    @Test
+    @DisplayName("信任代理但转发头为空时回退连接地址")
+    void blankForwardedHeaderFallsBackToRemoteAddress() {
+        ReflectionTestUtils.setField(interceptor, "trustProxy", true);
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+        request.addHeader("X-Forwarded-For", " , 5.6.7.8");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        assertEquals("10.0.0.1", captureLog().getIp());
+    }
+
+    @Test
+    @DisplayName("HTTP 成功但携带异常时仍记录为异常请求")
+    void exceptionMarksSuccessfulStatusAsFailed() {
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), new RuntimeException("boom"));
+
+        SysLog log = captureLog();
+        assertEquals("exception", log.getLogType());
+        assertEquals(0, log.getSuccess());
+        assertEquals("boom", log.getErrorMsg());
+    }
+
+    @Test
+    @DisplayName("GET 日志接口不按审计日志处理")
+    void getLogsIsNotAudit() {
+        MockHttpServletRequest request = request("GET", "/api/logs");
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        assertEquals("api", captureLog().getLogType());
+    }
+
+    @Test
+    @DisplayName("登录接口已有上下文身份时不再从报文补用户")
+    void loginUsesExistingContextIdentity() {
+        UserContext.setCurrentUser(1L, List.of("member"), List.of("activity:view"));
+        UserContext.setCurrentUserName("admin");
+        MockHttpServletRequest request = request("POST", "/api/auth/login");
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("admin", log.getUserName());
+        assertEquals(1L, log.getUserId());
+    }
+
+    @Test
+    @DisplayName("失败响应没有错误文案时 errorMsg 为空")
+    void failedResponseWithoutMessageHasNoError() {
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+        request.setAttribute(LogResponseAdvice.RESPONSE_BODY_ATTRIBUTE, "{\"message\":\"\"}");
+        interceptor.preHandle(request, response(500), new Object());
+        interceptor.afterCompletion(request, response(500), new Object(), null);
+
+        assertNull(captureLog().getErrorMsg());
+    }
+
+    @Test
+    @DisplayName("根路径不剥斜杠，模块回退为其他")
+    void rootPathUsesFallbackModule() {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/");
+        request.setRemoteAddr("10.0.0.1");
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertEquals("/", log.getRequestUri());
+        assertEquals("其他", log.getModule());
+    }
+
+    @Test
+    @DisplayName("信任代理但没有转发头时使用连接地址")
+    void trustedProxyWithoutHeaderUsesRemoteAddress() {
+        ReflectionTestUtils.setField(interceptor, "trustProxy", true);
+        MockHttpServletRequest request = request("GET", "/api/tasks");
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        assertEquals("10.0.0.1", captureLog().getIp());
+    }
+
+    @Test
+    @DisplayName("登录报文缺少字段时静默保持为空")
+    void missingLoginFieldsStayNull() {
+        MockHttpServletRequest request = request("POST", "/api/auth/login");
+        request.setAttribute(CachedBodyFilter.BODY_CONTENT_ATTRIBUTE, "{\"other\":1}");
+        request.setAttribute(LogResponseAdvice.RESPONSE_BODY_ATTRIBUTE, "{\"data\":{}}");
+
+        interceptor.preHandle(request, response(200), new Object());
+        interceptor.afterCompletion(request, response(200), new Object(), null);
+
+        SysLog log = captureLog();
+        assertNull(log.getUserName());
+        assertNull(log.getUserId());
     }
 
     private MockHttpServletRequest request(String method, String uri) {

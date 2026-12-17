@@ -21,6 +21,15 @@ public class ActivityDoc {
     @Id
     private Long id;
 
+    /**
+     * 稳定排序字段：与 _score 组成 search_after 的联合排序键。
+     *
+     * <p>@Id 映射到 ES 的 _id，_id 不适合作为字段排序；这里单独存一份 Keyword 字符串，
+     * 保证相同相关性分数的文档也有确定顺序，深分页时不重复、不遗漏。</p>
+     */
+    @Field(type = FieldType.Keyword)
+    private String sortId;
+
     /** 活动名称：权重最高，用户最常按名称查找；IK 索引时细粒度分词、查询时粗粒度分词 */
     @Field(type = FieldType.Text, analyzer = "ik_max_word", searchAnalyzer = "ik_smart")
     private String title;

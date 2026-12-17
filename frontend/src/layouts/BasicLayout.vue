@@ -61,6 +61,9 @@ interface MenuItem {
 }
 
 /** 一级菜单（无分组，按权限过滤） */
+// 【答辩·鉴权】菜单不是手写数组，而是从路由表 router.getRoutes() 反推出来的：
+// "加一个页面 = 加一条路由"，菜单和权限自动跟着走，不会出现"路由有、菜单漏配"的不一致。
+// 【答辩·鉴权】computed 依赖 userStore.permissions，权限一变菜单自动重算（Vue 响应式）。
 const topMenus = computed(() => {
   const items = router.getRoutes()
     .flatMap((r) => r.children ?? [])

@@ -166,6 +166,48 @@ class ToolDispatcherTest {
         verify(redisService).delete(LOCK_KEY_PREFIX + key("echo"));
     }
 
+    @Test
+    @DisplayName("工具执行抛异常时按重试次数重试并记录最后一次异常")
+    void thrownExceptionIsRetriedAndRecorded() {
+        Tool throwing = new Tool() {
+            @Override
+            public String name() {
+                return "boom";
+            }
+
+            @Override
+            public ToolResult execute(Map<String, Object> params) {
+                throw new IllegalStateException("tool exploded");
+            }
+        };
+        ToolDispatcher dispatcher = dispatcherWith(throwing, 2);
+        when(redisService.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> dispatcher.dispatch(1L, "boom", PARAMS));
+
+        assertEquals(ResultCode.TOOL_RETRY_EXHAUSTED.getCode(), exception.getCode());
+        ArgumentCaptor<ToolCallLog> updated = ArgumentCaptor.forClass(ToolCallLog.class);
+        verify(toolCallLogMapper).updateById(updated.capture());
+        assertEquals(2, updated.getValue().getStatus());
+        assertEquals("tool exploded", updated.getValue().getErrorMessage());
+    }
+
+    @Test
+    @DisplayName("重试等待被中断时恢复中断标记并继续结束流程")
+    void interruptedRetryPreservesInterruptFlag() {
+        ToolDispatcher dispatcher = dispatcherWith(new StubTool("echo", ToolResult.fail("boom")), 2);
+        ReflectionTestUtils.setField(dispatcher, "retryInterval", 60_000L);
+        when(redisService.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
+        Thread.currentThread().interrupt();
+        try {
+            assertThrows(BusinessException.class, () -> dispatcher.dispatch(1L, "echo", PARAMS));
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private ToolDispatcher dispatcherWith(Tool tool, int retryCount) {
         ToolDispatcher dispatcher = new ToolDispatcher(toolCallLogMapper, keyGenerator,
                 redisService, List.of(tool));

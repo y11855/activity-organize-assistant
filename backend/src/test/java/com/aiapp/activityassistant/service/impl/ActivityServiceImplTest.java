@@ -58,6 +58,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -67,6 +68,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -593,6 +595,7 @@ class ActivityServiceImplTest {
         second.setId(2L);
         second.setAssigneeId(2L);
         second.setTitle("宣传");
+        second.setDescription("   ");
         TaskAssignment third = new TaskAssignment();
         third.setId(3L);
         third.setAssigneeId(3L);
@@ -715,6 +718,418 @@ class ActivityServiceImplTest {
                 () -> service.updateDraft(1L, new ActivityDraftVO()));
 
         assertEquals(ResultCode.SERVER_ERROR.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("勾选生成项后活动进入策划中并异步交给 Agent")
+    void generateSelectedOptionsStartsDraftGeneration() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(0);
+        activity.setDraftContent("旧草稿");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        ActivityGenerateDTO options = new ActivityGenerateDTO();
+        options.setTasks(true);
+
+        service.generate(1L, options);
+
+        assertEquals(1, activity.getStatus());
+        assertEquals(0, activity.getDraftStatus());
+        assertNull(activity.getDraftContent());
+        assertNotNull(activity.getGenerateOptions());
+        verify(activityMapper).updateById(activity);
+        verify(redisService).delete("cache:activity:detail:1");
+        verify(activityAgent).generateDraft(1L, options);
+    }
+
+    @Test
+    @DisplayName("generate 未传生成选项时按空选项拒绝")
+    void generateRejectsNullOptions() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.generate(1L, null));
+
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), exception.getCode());
+        verifyNoInteractions(activityAgent);
+    }
+
+    @Test
+    @DisplayName("草稿内容为空白时视为未生成")
+    void draftRejectsBlankContent() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setDraftContent("   ");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> service.draft(1L));
+
+        assertEquals(ResultCode.PRECONDITION_FAILED.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("创建活动传入空成员列表不发送参与通知")
+    void createWithEmptyMemberListSkipsNotifications() {
+        ActivitySaveDTO dto = new ActivitySaveDTO();
+        dto.setTitle("空成员列表活动");
+        dto.setTag("sports");
+        dto.setMemberIds(List.of());
+        doAnswer(invocation -> {
+            Activity saved = invocation.getArgument(0);
+            saved.setId(99L);
+            return 1;
+        }).when(activityMapper).insert(any(Activity.class));
+
+        Long id = service.create(dto);
+
+        assertEquals(99L, id);
+        verifyNoInteractions(messageService);
+    }
+
+    @Test
+    @DisplayName("权限校验通过后活动消失时各管理方法都返回 NOT_FOUND")
+    void managementMethodsRejectDisappearedActivityAfterPermissionCheck() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L))
+                .thenReturn(activity, null, activity, null, activity, null,
+                        activity, null, activity, null);
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.generate(1L, new ActivityGenerateDTO())).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.draft(1L)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.updateDraft(1L, new ActivityDraftVO())).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.publish(1L)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.cancel(1L, false)).getCode());
+    }
+
+    @Test
+    @DisplayName("发布时已有问卷就更新封面、题目和状态，并同步活动介绍")
+    void publishUpdatesExistingQuestionnaireAndIntroduction() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("元旦晚会");
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        ActivityGenerateDTO options = new ActivityGenerateDTO();
+        options.setQuestionnaire(true);
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setOptions(options);
+        draft.setQuestions(List.of(new QuestionDraftDTO()));
+        draft.setCoverImage("/new-cover.png");
+        draft.setIntroduction("新的活动介绍");
+        Questionnaire existing = new Questionnaire();
+        existing.setId(8L);
+        existing.setActivityId(1L);
+        existing.setStatus(0);
+        existing.setCoverImage("/old-cover.png");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(draft);
+        when(draftMapper.writeValueAsString(any())).thenReturn("[{\"title\":\"是否参加\"}]");
+        when(questionnaireMapper.selectOne(any())).thenReturn(existing);
+
+        service.publish(1L);
+
+        assertEquals("/new-cover.png", existing.getCoverImage());
+        assertEquals("[{\"title\":\"是否参加\"}]", existing.getQuestions());
+        assertEquals(1, existing.getStatus());
+        assertEquals("新的活动介绍", activity.getIntroduction());
+        verify(questionnaireMapper).updateById(existing);
+    }
+
+    @Test
+    @DisplayName("创建提醒时空列表直接返回；发布时没有开始时间也跳过默认提醒")
+    void emptyRemindersAndMissingStartTimeSkipReminderCreation() throws Exception {
+        service.createReminders(1L, null);
+        service.createReminders(1L, List.of());
+        verifyNoInteractions(reminderMapper);
+
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("没有时间的活动");
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(new ActivityDraftVO());
+
+        service.publish(1L);
+
+        verifyNoInteractions(reminderMapper);
+    }
+
+    @Test
+    @DisplayName("活动已开始时默认提醒时间退化为当前时间后一分钟")
+    void publishWithPastStartTimeCreatesSoonReminder() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setTitle("已经开始的活动");
+        activity.setStartTime(LocalDateTime.now().minusMinutes(5));
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(new ActivityDraftVO());
+        LocalDateTime before = LocalDateTime.now();
+
+        service.publish(1L);
+
+        ArgumentCaptor<Reminder> captor = ArgumentCaptor.forClass(Reminder.class);
+        verify(reminderMapper).insert(captor.capture());
+        assertTrue(captor.getValue().getTriggerTime().isAfter(before));
+    }
+
+    @Test
+    @DisplayName("详情聚合时成员为空则不查询用户服务")
+    void detailWithNoMembersSkipsUserLookup() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(redisService.get("cache:activity:detail:1")).thenReturn(null);
+        when(materialMapper.selectList(any())).thenReturn(List.of());
+        when(taskService.listByActivity(1L)).thenReturn(List.of());
+
+        ActivityVO vo = service.detail(1L);
+
+        assertTrue(vo.getMemberNames().isEmpty());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    @DisplayName("创建活动未勾选成员时不发送参与通知")
+    void createWithoutMembersSkipsNotifications() {
+        ActivitySaveDTO dto = new ActivitySaveDTO();
+        dto.setTitle("无成员活动");
+        dto.setTag("sports");
+        doAnswer(invocation -> {
+            Activity saved = invocation.getArgument(0);
+            saved.setId(99L);
+            return 1;
+        }).when(activityMapper).insert(any(Activity.class));
+
+        Long id = service.create(dto);
+
+        assertEquals(99L, id);
+        verifyNoInteractions(messageService);
+        verify(eventPublisher).publish(eq(ActivityEventType.ACTIVITY_CREATED),
+                eq(CURRENT_USER_ID), eq(99L), eq("创建活动：无成员活动"));
+    }
+
+    @Test
+    @DisplayName("参与通知发送失败不影响活动创建和事件发布")
+    void createContinuesWhenJoinNotificationFails() {
+        ActivitySaveDTO dto = new ActivitySaveDTO();
+        dto.setTitle("通知失败活动");
+        dto.setTag("sports");
+        dto.setMemberIds(List.of(2L));
+        doAnswer(invocation -> {
+            Activity saved = invocation.getArgument(0);
+            saved.setId(99L);
+            return 1;
+        }).when(activityMapper).insert(any(Activity.class));
+        doThrow(new RuntimeException("mail down")).when(messageService)
+                .send(eq(2L), anyString(), anyString(), eq(99L), eq(MessageType.ACTIVITY_JOINED));
+
+        Long id = service.create(dto);
+
+        assertEquals(99L, id);
+        verify(eventPublisher).publish(eq(ActivityEventType.ACTIVITY_CREATED),
+                eq(CURRENT_USER_ID), eq(99L), eq("创建活动：通知失败活动"));
+    }
+
+    @Test
+    @DisplayName("权限校验通过后详情查询发现活动消失返回 NOT_FOUND")
+    void detailRejectsActivityMissingAfterAccessCheck() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity, (Activity) null);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> service.detail(1L));
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("活动详情不会向不存在或已取消的活动补建缓存")
+    void detailAndManageRejectMissingActivity() {
+        when(activityMapper.selectById(1L)).thenReturn(null);
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.detail(1L)).getCode());
+        verifyNoInteractions(redisService);
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.checkManage(1L, "activity:manage")).getCode());
+    }
+
+    @Test
+    @DisplayName("已取消活动不删除时再次取消会返回状态冲突")
+    void cancelAlreadyCancelledWithoutDeleteIsRejected() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(4);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.cancel(1L, false));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("listMemberIds 在活动不存在时返回空列表")
+    void listMemberIdsReturnsEmptyForMissingActivity() {
+        when(activityMapper.selectById(1L)).thenReturn(null);
+
+        assertTrue(service.listMemberIds(1L).isEmpty());
+    }
+
+    @Test
+    @DisplayName("待确认但草稿未就绪时不能编辑")
+    void updateDraftRejectsDraftNotReady() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.updateDraft(1L, new ActivityDraftVO()));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("待确认但草稿未就绪时不能发布")
+    void publishRejectsDraftNotReady() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(0);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        BusinessException exception = assertThrows(BusinessException.class, () -> service.publish(1L));
+
+        assertEquals(ResultCode.STATE_CONFLICT.getCode(), exception.getCode());
+    }
+
+    @Test
+    @DisplayName("勾选问卷但草稿没有题目时不创建问卷")
+    void publishWithoutQuestionsSkipsQuestionnaire() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        ActivityGenerateDTO options = new ActivityGenerateDTO();
+        options.setQuestionnaire(true);
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setOptions(options);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(draft);
+
+        service.publish(1L);
+
+        verifyNoInteractions(questionnaireMapper);
+    }
+
+    @Test
+    @DisplayName("覆盖已有问卷时保留原封面，如果草稿没有新封面")
+    void publishWithoutNewCoverKeepsExistingCover() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        ActivityGenerateDTO options = new ActivityGenerateDTO();
+        options.setQuestionnaire(true);
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setOptions(options);
+        draft.setQuestions(List.of(new QuestionDraftDTO()));
+        Questionnaire existing = new Questionnaire();
+        existing.setId(8L);
+        existing.setActivityId(1L);
+        existing.setStatus(0);
+        existing.setCoverImage("/old-cover.png");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(draft);
+        when(draftMapper.writeValueAsString(any())).thenReturn("[]");
+        when(questionnaireMapper.selectOne(any())).thenReturn(existing);
+
+        service.publish(1L);
+
+        assertEquals("/old-cover.png", existing.getCoverImage());
+        assertEquals(1, existing.getStatus());
+        verify(questionnaireMapper).updateById(existing);
+    }
+
+    @Test
+    @DisplayName("空提醒列表和空白介绍按缺省处理")
+    void publishEmptyRemindersAndBlankIntroduction() throws Exception {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(5);
+        activity.setDraftStatus(1);
+        activity.setDraftContent("draft-json");
+        ActivityDraftVO draft = new ActivityDraftVO();
+        draft.setReminders(List.of());
+        draft.setIntroduction("   ");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        when(draftMapper.readValue("draft-json", ActivityDraftVO.class)).thenReturn(draft);
+
+        service.publish(1L);
+
+        assertNull(activity.getIntroduction());
+        verifyNoInteractions(reminderMapper);
+    }
+
+    @Test
+    @DisplayName("已取消活动在删除模式下允许被清理")
+    void cancelAlreadyCancelledWithDeleteIsAllowed() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        activity.setStatus(4);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        service.cancel(1L, true);
+
+        verify(activityMapper).deleteById(1L);
+    }
+
+    @Test
+    @DisplayName("拥有活动管理权限的用户可以访问非成员活动")
+    void checkAccessAllowsActivityManager() {
+        UserContext.setCurrentUser(CURRENT_USER_ID, List.of("admin"),
+                List.of("activity:view", "activity:manage"));
+        Activity activity = activity(1L, 2L, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        service.checkAccess(1L);
+
+        verify(activityMapper).selectById(1L);
+    }
+
+    @Test
+    @DisplayName("创建活动时标题和成员 ID 为空也能安全通知")
+    void createWithNullTitleAndNullMemberSkipsNullMember() {
+        ActivitySaveDTO dto = new ActivitySaveDTO();
+        dto.setTag("sports");
+        dto.setMemberIds(java.util.Arrays.asList((Long) null, 2L));
+        doAnswer(invocation -> {
+            Activity saved = invocation.getArgument(0);
+            saved.setId(99L);
+            return 1;
+        }).when(activityMapper).insert(any(Activity.class));
+
+        Long id = service.create(dto);
+
+        assertEquals(99L, id);
+        verify(messageService).send(eq(2L), eq("活动参与通知：活动"),
+                contains("你已参与活动「活动」"), eq(99L), eq(MessageType.ACTIVITY_JOINED));
+        verify(messageService, never()).send(eq(null), anyString(), anyString(), eq(99L),
+                eq(MessageType.ACTIVITY_JOINED));
+    }
+
+    @Test
+    @DisplayName("查询成员列表时创建人为空、成员串为空白会返回空列表")
+    void listMemberIdsHandlesNullCreatorAndBlankMembers() {
+        Activity activity = activity(1L, null, "   ");
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+
+        assertTrue(service.listMemberIds(1L).isEmpty());
     }
 
     private Activity activity(Long id, Long creatorId, String memberIds) {

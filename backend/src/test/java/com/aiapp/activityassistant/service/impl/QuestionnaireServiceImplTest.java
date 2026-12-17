@@ -41,6 +41,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
@@ -55,6 +56,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -673,6 +675,386 @@ class QuestionnaireServiceImplTest {
 
         assertTrue(bytes.length > 0);
         verify(activityService).checkManage(10L, "questionnaire:manage");
+    }
+
+    @Test
+    @DisplayName("编辑问卷时传入题目会覆盖原题目")
+    void updateReplacesQuestionsWhenProvided() {
+        Questionnaire q = questionnaire(1L, 10L, 0);
+        q.setQuestions("old");
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        QuestionnaireSaveDTO dto = new QuestionnaireSaveDTO();
+        dto.setQuestions("new");
+
+        service.update(1L, dto);
+
+        assertEquals("new", q.getQuestions());
+        verify(questionnaireMapper).updateById(q);
+    }
+
+    @Test
+    @DisplayName("我创建的问卷在没有活动时直接返回空页")
+    void listMineWithoutActivitiesReturnsEmptyPage() {
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listMine(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+    }
+
+    @Test
+    @DisplayName("问卷不存在时详情、提交、明细、统计、导出和点赞都返回 NOT_FOUND")
+    void missingQuestionnaireIsRejectedByAllLookups() {
+        when(questionnaireMapper.selectById(99L)).thenReturn(null);
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.detail(99L)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class,
+                        () -> service.submitResponse(99L, new ResponseSubmitDTO())).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.listResponses(99L, null)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.statistics(99L)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.exportResponses(99L)).getCode());
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.like(99L)).getCode());
+    }
+
+    @Test
+    @DisplayName("没有已发布报名问卷时自动截止直接返回 0")
+    void closeExpiredWithoutPublishedQuestionnairesReturnsZero() {
+        when(questionnaireMapper.selectList(any())).thenReturn(List.of());
+
+        assertEquals(0, service.closeExpiredQuestionnaires());
+        verifyNoInteractions(activityService);
+    }
+
+    @Test
+    @DisplayName("并发重复点赞由唯一键兜底，不再上报行为")
+    void duplicateLikeInsertIsTolerated() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(likeMapper.selectCount(any())).thenReturn(0L);
+        when(likeMapper.insert(any(QuestionnaireLike.class))).thenThrow(new DuplicateKeyException("dup"));
+
+        service.like(1L);
+
+        verify(likeMapper).insert(any(QuestionnaireLike.class));
+        verifyNoInteractions(behaviorPublisher);
+    }
+
+    @Test
+    @DisplayName("当前用户没有报名记录时我报名的列表为空")
+    void listRegisteredWithoutResponsesReturnsEmptyPage() {
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRegistered(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+        verifyNoInteractions(questionnaireMapper);
+    }
+
+    @Test
+    @DisplayName("兴趣标签没有匹配到活动时推荐返回空")
+    void listRecommendedWithoutMatchingActivitiesReturnsEmpty() {
+        UserRecommendation interest = new UserRecommendation();
+        interest.setUserId(CURRENT_USER_ID);
+        interest.setTag("sports");
+        when(recommendationMapper.selectList(any())).thenReturn(List.of(interest));
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRecommended(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+    }
+
+    @Test
+    @DisplayName("我点赞的列表没有点赞记录时返回空页")
+    void listLikedWithoutLikesReturnsEmptyPage() {
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listLiked(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+        verifyNoInteractions(questionnaireMapper);
+    }
+
+    @Test
+    @DisplayName("已发布列表没有数据时不会继续批量统计")
+    void listPublishedEmptyPageSkipsEnrichment() {
+        Page<Questionnaire> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(questionnaireMapper.selectPage(any(Page.class), any())).thenReturn(page);
+
+        PageVO<QuestionnaireVO> result = service.listPublished(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+        verifyNoInteractions(activityService);
+    }
+
+    @Test
+    @DisplayName("行为上报找不到问卷时静默丢弃")
+    void reportBehaviorIgnoresMissingQuestionnaire() {
+        when(questionnaireMapper.selectById(99L)).thenReturn(null);
+        BehaviorReportDTO dto = new BehaviorReportDTO();
+        dto.setType("view");
+        dto.setQuestionnaireId(99L);
+
+        service.reportBehavior(dto);
+
+        verifyNoInteractions(behaviorPublisher);
+    }
+
+    @Test
+    @DisplayName("兴趣推荐按标签优先级排序多个候选问卷")
+    void listRecommendedSortsCandidatesByTagRank() {
+        UserRecommendation sports = new UserRecommendation();
+        sports.setUserId(CURRENT_USER_ID);
+        sports.setTag("sports");
+        UserRecommendation art = new UserRecommendation();
+        art.setUserId(CURRENT_USER_ID);
+        art.setTag("art");
+        when(recommendationMapper.selectList(any())).thenReturn(List.of(sports, art));
+        Activity sportsActivity = new Activity();
+        sportsActivity.setId(10L);
+        sportsActivity.setCreatorId(2L);
+        sportsActivity.setTag("sports");
+        Activity artActivity = new Activity();
+        artActivity.setId(11L);
+        artActivity.setCreatorId(3L);
+        artActivity.setTag("art");
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(artActivity, sportsActivity));
+        Questionnaire artQuestionnaire = questionnaire(2L, 11L, 1);
+        Questionnaire sportsQuestionnaire = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectList(any()))
+                .thenReturn(List.of(artQuestionnaire, sportsQuestionnaire));
+        when(activityService.listByIds(any())).thenReturn(List.of(sportsActivity, artActivity));
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRecommended(new PageQuery());
+
+        assertEquals(1L, result.getRecords().get(0).getId().longValue());
+        assertEquals(2L, result.getRecords().get(1).getId().longValue());
+    }
+
+    @Test
+    @DisplayName("空列表进入补全辅助方法时直接返回")
+    void enrichmentHelpersIgnoreEmptyVos() {
+        ReflectionTestUtils.invokeMethod(service, "fillLikeInfo", List.of());
+        ReflectionTestUtils.invokeMethod(service, "fillRegisteredInfo", List.of());
+
+        verifyNoInteractions(likeMapper, responseMapper);
+    }
+
+    @Test
+    @DisplayName("截止不存在的问卷是空操作")
+    void closeMissingQuestionnaireDoesNothing() {
+        when(questionnaireMapper.selectById(99L)).thenReturn(null);
+
+        service.close(99L);
+
+        verifyNoInteractions(activityService);
+        verify(questionnaireMapper, never()).updateById(any(Questionnaire.class));
+    }
+
+    @Test
+    @DisplayName("活动不存在时问卷详情仍返回基础信息")
+    void detailWithoutActivityReturnsBasicInfo() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(activityService.getById(10L)).thenReturn(null);
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        QuestionnaireVO vo = service.detail(1L);
+
+        assertEquals(1L, vo.getId());
+        assertTrue(vo.getActivityTitle() == null);
+    }
+
+    @Test
+    @DisplayName("报名时活动和用户都缺失仍能提交，用户显示未知")
+    void submitResponseWithoutActivityAndUser() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        q.setType(1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(activityService.getById(10L)).thenReturn(null);
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(null);
+        when(responseMapper.selectOne(any())).thenReturn(null);
+
+        service.submitResponse(1L, new ResponseSubmitDTO());
+
+        ArgumentCaptor<QuestionnaireResponse> captor = ArgumentCaptor.forClass(QuestionnaireResponse.class);
+        verify(responseMapper).insert(captor.capture());
+        assertEquals("未知用户", captor.getValue().getRespondentName());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    @Test
+    @DisplayName("报名时活动没有结束时间也允许提交")
+    void submitResponseAllowsActivityWithoutEndTime() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        q.setType(1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        when(activityService.getById(10L)).thenReturn(activity);
+        when(responseMapper.selectOne(any())).thenReturn(null);
+
+        service.submitResponse(1L, new ResponseSubmitDTO());
+
+        verify(responseMapper).insert(any(QuestionnaireResponse.class));
+    }
+
+    @Test
+    @DisplayName("重复提交时用户不存在，答卷显示未知用户")
+    void submitExistingResponseWithoutUser() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        q.setType(2);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(null);
+        QuestionnaireResponse existing = new QuestionnaireResponse();
+        existing.setQuestionnaireId(1L);
+        when(responseMapper.selectOne(any())).thenReturn(existing);
+
+        service.submitResponse(1L, new ResponseSubmitDTO());
+
+        assertEquals("未知用户", existing.getRespondentName());
+        verify(responseMapper).updateById(existing);
+    }
+
+    @Test
+    @DisplayName("报名明细不传状态时不过滤")
+    void listResponsesWithoutStatus() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(responseMapper.selectList(any())).thenReturn(List.of());
+
+        assertTrue(service.listResponses(1L, null).isEmpty());
+    }
+
+    @Test
+    @DisplayName("统计忽略没有提交时间的答卷")
+    void statisticsIgnoreResponseWithoutSubmitTime() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+
+        ResponseStatisticsVO vo = service.statistics(1L);
+
+        assertEquals(1L, vo.getTotal().longValue());
+        assertTrue(vo.getTimeline().isEmpty());
+    }
+
+    @Test
+    @DisplayName("导出兼容空状态和已取消状态")
+    void exportHandlesNullAndCancelledStatus() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        QuestionnaireResponse unknown = new QuestionnaireResponse();
+        unknown.setRespondentName("甲");
+        QuestionnaireResponse cancelled = new QuestionnaireResponse();
+        cancelled.setRespondentName("乙");
+        cancelled.setStatus(2);
+        when(responseMapper.selectList(any())).thenReturn(List.of(unknown, cancelled));
+
+        byte[] bytes = service.exportResponses(1L);
+
+        assertTrue(bytes.length > 0);
+    }
+
+    @Test
+    @DisplayName("自动截止忽略没有结束时间的活动")
+    void closeExpiredIgnoresActivityWithoutEndTime() {
+        when(questionnaireMapper.selectList(any())).thenReturn(List.of(questionnaire(1L, 10L, 1)));
+        Activity activity = new Activity();
+        activity.setId(10L);
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+
+        assertEquals(0, service.closeExpiredQuestionnaires());
+        verify(questionnaireMapper, never()).updateById(any(Questionnaire.class));
+    }
+
+    @Test
+    @DisplayName("已发布的反馈问卷直接复用")
+    void ensureFeedbackQuestionnaireReusesPublishedOne() {
+        Questionnaire existing = questionnaire(5L, 10L, 1);
+        existing.setType(2);
+        when(questionnaireMapper.selectOne(any(), eq(true))).thenReturn(existing);
+
+        assertEquals(5L, service.ensureFeedbackQuestionnaire(10L));
+        verify(questionnaireMapper, never()).updateById(any(Questionnaire.class));
+    }
+
+    @Test
+    @DisplayName("点赞时活动不存在仍上报行为，标签为空")
+    void likeWithoutActivityPublishesNullTag() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(likeMapper.selectCount(any())).thenReturn(0L);
+        when(activityService.getById(10L)).thenReturn(null);
+
+        service.like(1L);
+
+        verify(behaviorPublisher).publish(eq(CURRENT_USER_ID), eq(1L), eq(10L),
+                isNull(), eq(UserBehaviorPublisher.TYPE_LIKE), eq(0));
+    }
+
+    @Test
+    @DisplayName("兴趣推荐排除当前用户已报名的问卷")
+    void listRecommendedExcludesRegisteredQuestionnaire() {
+        UserRecommendation interest = new UserRecommendation();
+        interest.setUserId(CURRENT_USER_ID);
+        interest.setTag("sports");
+        when(recommendationMapper.selectList(any())).thenReturn(List.of(interest));
+        QuestionnaireResponse registered = new QuestionnaireResponse();
+        registered.setQuestionnaireId(1L);
+        registered.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(registered));
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTag("sports");
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(activity));
+        when(questionnaireMapper.selectList(any()))
+                .thenReturn(List.of(questionnaire(1L, 10L, 1)));
+
+        PageVO<QuestionnaireVO> result = service.listRecommended(new PageQuery());
+
+        assertEquals(0L, result.getTotal().longValue());
+        assertTrue(result.getRecords().isEmpty());
+    }
+
+    @Test
+    @DisplayName("上报点赞行为时活动缺失使用空标签")
+    void reportBehaviorLikeWithoutActivity() {
+        Questionnaire q = questionnaire(1L, 10L, 1);
+        when(questionnaireMapper.selectById(1L)).thenReturn(q);
+        when(activityService.getById(10L)).thenReturn(null);
+        BehaviorReportDTO dto = new BehaviorReportDTO();
+        dto.setQuestionnaireId(1L);
+        dto.setType(UserBehaviorPublisher.TYPE_LIKE);
+        dto.setDurationSeconds(8);
+
+        service.reportBehavior(dto);
+
+        verify(behaviorPublisher).publish(eq(CURRENT_USER_ID), eq(1L), eq(10L),
+                isNull(), eq(UserBehaviorPublisher.TYPE_LIKE), eq(8));
     }
 
     private Questionnaire questionnaire(Long id, Long activityId, int status) {

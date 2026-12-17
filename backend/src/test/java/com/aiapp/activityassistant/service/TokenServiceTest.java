@@ -13,7 +13,6 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,7 +24,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 单元测试：登录 token 的签发、解析、续期与吊销。
+ * 单元测试：JWT 登录 token 的签发、Redis 会话解析、续期与吊销。
  */
 @ExtendWith(MockitoExtension.class)
 class TokenServiceTest {
@@ -33,19 +32,23 @@ class TokenServiceTest {
     @Mock
     private RedisService redisService;
 
+    @Mock
+    private JwtService jwtService;
+
     private TokenService tokenService;
 
     @BeforeEach
     void setUp() {
-        tokenService = new TokenService(redisService);
+        tokenService = new TokenService(redisService, jwtService);
     }
 
     @Test
-    void issueStoresTokenAndUserTokenIndex() {
+    void issueStoresJwtAndUserTokenIndex() {
+        when(jwtService.issue(7L)).thenReturn("header.payload.signature");
+
         String token = tokenService.issue(7L);
 
-        assertNotNull(token);
-        assertEquals(32, token.length());
+        assertEquals("header.payload.signature", token);
 
         ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
         verify(redisService).set(keyCaptor.capture(), eq("7"), eq(Duration.ofHours(24)));
@@ -58,29 +61,48 @@ class TokenServiceTest {
     }
 
     @Test
-    void resolveUserIdReturnsUserIdAndRenewsTtl() {
-        when(redisService.get("login:token:abc")).thenReturn("7");
+    void resolveUserIdVerifiesJwtThenReturnsUserIdAndRenewsTtl() {
+        when(jwtService.parseUserId("jwt-token")).thenReturn(7L);
+        when(redisService.get("login:token:jwt-token")).thenReturn("7");
 
-        Long userId = tokenService.resolveUserId("abc");
+        Long userId = tokenService.resolveUserId("jwt-token");
 
         assertEquals(7L, userId);
-        verify(redisService).expire("login:token:abc", Duration.ofHours(24));
+        verify(redisService).expire("login:token:jwt-token", Duration.ofHours(24));
     }
 
     @Test
-    void resolveUserIdReturnsNullForMissingToken() {
-        when(redisService.get("login:token:missing")).thenReturn(null);
+    void resolveUserIdRejectsInvalidJwtWithoutRedisCall() {
+        when(jwtService.parseUserId("bad-token")).thenReturn(null);
 
-        assertNull(tokenService.resolveUserId("missing"));
+        assertNull(tokenService.resolveUserId("bad-token"));
+        verifyNoInteractions(redisService);
+    }
+
+    @Test
+    void resolveUserIdReturnsNullForMissingRedisSession() {
+        when(jwtService.parseUserId("jwt-token")).thenReturn(7L);
+        when(redisService.get("login:token:jwt-token")).thenReturn(null);
+
+        assertNull(tokenService.resolveUserId("jwt-token"));
         verify(redisService, never()).expire(anyString(), any(Duration.class));
     }
 
     @Test
-    void resolveUserIdReturnsNullForBlankTokenWithoutRedisCall() {
+    void resolveUserIdRejectsJwtAndRedisUserMismatch() {
+        when(jwtService.parseUserId("jwt-token")).thenReturn(7L);
+        when(redisService.get("login:token:jwt-token")).thenReturn("8");
+
+        assertNull(tokenService.resolveUserId("jwt-token"));
+        verify(redisService, never()).expire(anyString(), any(Duration.class));
+    }
+
+    @Test
+    void resolveUserIdReturnsNullForBlankTokenWithoutAnyCall() {
         assertNull(tokenService.resolveUserId(null));
         assertNull(tokenService.resolveUserId("   "));
 
-        verifyNoInteractions(redisService);
+        verifyNoInteractions(redisService, jwtService);
     }
 
     @Test
@@ -110,6 +132,23 @@ class TokenServiceTest {
     @Test
     void revokeAllIgnoresNullUserId() {
         tokenService.revokeAll(null);
+
+        verifyNoInteractions(redisService);
+    }
+
+    @Test
+    void resolveUserIdRejectsMalformedRedisUserId() {
+        when(jwtService.parseUserId("jwt-token")).thenReturn(7L);
+        when(redisService.get("login:token:jwt-token")).thenReturn("not-a-number");
+
+        assertNull(tokenService.resolveUserId("jwt-token"));
+        verify(redisService, never()).expire(anyString(), any(Duration.class));
+    }
+
+    @Test
+    void revokeIgnoresBlankToken() {
+        tokenService.revoke(null);
+        tokenService.revoke("   ");
 
         verifyNoInteractions(redisService);
     }

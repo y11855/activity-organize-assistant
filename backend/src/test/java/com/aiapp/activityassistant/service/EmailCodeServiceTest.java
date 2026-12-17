@@ -173,4 +173,28 @@ class EmailCodeServiceTest {
 
         verify(redisService).delete("captcha:reset:a@b.com");
     }
+
+    @Test
+    @DisplayName("校验验证码时空白验证码直接报参数错误")
+    void verifyRejectsBlankCode() {
+        BusinessException nullCode = assertThrows(BusinessException.class,
+                () -> service.verify("a@b.com", null));
+        BusinessException blankCode = assertThrows(BusinessException.class,
+                () -> service.verify("a@b.com", "   "));
+
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), nullCode.getCode());
+        assertEquals(ResultCode.PARAM_ERROR.getCode(), blankCode.getCode());
+        verify(redisService, never()).get("captcha:email:a@b.com");
+    }
+
+    @Test
+    @DisplayName("IP 计数器未返回结果时不触发限流")
+    void nullIpCounterIsTolerated() {
+        when(redisService.increment("captcha:ip-limit:login:1.2.3.4", Duration.ofHours(1)))
+                .thenReturn(null);
+
+        service.checkIpLimit("login", "1.2.3.4");
+
+        verify(redisService).increment("captcha:ip-limit:login:1.2.3.4", Duration.ofHours(1));
+    }
 }

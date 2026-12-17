@@ -161,6 +161,14 @@ const router = createRouter({
  * 3. 无 token 跳登录页；
  * 4. 会话缺权限信息时刷新当前用户；
  * 5. 校验 meta.permission，不通过跳 403。
+ *
+ * 【答辩·鉴权】全局前置守卫是前端权限的入口。
+ *
+ * 【答辩·鉴权】注意返回对象的重定向写法（Vue Router 4）：return true 放行、
+ * return { name: 'login' } 跳转，而不是老版本的 next()。
+ *
+ * 【答辩·鉴权】第 4 步的"补拉权限"是真实兼容性处理：老版本持久化数据里没有 permissions 字段，
+ * 升级后用户没重新登录，直接判权限会把所有人当成无权限、全部踢到 403 页。
  */
 router.beforeEach(async (to) => {
   const userStore = useUserStore()
@@ -196,6 +204,8 @@ router.beforeEach(async (to) => {
   // 取页面声明的权限编码，未声明则仅校验登录态
   const permission = to.meta.permission as string | undefined
   // 权限不足：跳转到 403 兜底页
+  // 【答辩·鉴权】meta.permission 是路由表里给每条路由标的权限码（如 'system:user:view'），
+  // 与后端 @RequiresPermissions 用的是同一套字符串 —— 前端控"看不看得到"，后端控"调不调得通"。
   if (permission && !userStore.hasPermission(permission)) {
     return { name: 'forbidden' }
   }
