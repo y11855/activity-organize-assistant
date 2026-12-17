@@ -145,9 +145,9 @@ class FeedbackNotifySchedulerTest {
         scheduler.scanAndNotify();
 
         verify(messageService).send(eq(2L), eq("【活动反馈】元旦晚会"),
-                contains("/questionnaires/9"), eq(10L), eq(MessageType.ACTIVITY_FEEDBACK));
+                contains("/questionnaires/9/fill"), eq(10L), eq(MessageType.ACTIVITY_FEEDBACK));
         verify(messageService).send(eq(3L), eq("【活动反馈】元旦晚会"),
-                contains("/questionnaires/9"), eq(10L), eq(MessageType.ACTIVITY_FEEDBACK));
+                contains("/questionnaires/9/fill"), eq(10L), eq(MessageType.ACTIVITY_FEEDBACK));
         verify(messageService, never()).send(isNull(), anyString(), anyString(), eq(10L),
                 any(MessageType.class));
         assertEquals(1, activity.getFeedbackNotified());

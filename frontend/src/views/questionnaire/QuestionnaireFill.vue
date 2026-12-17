@@ -39,6 +39,12 @@ const answers = ref<Record<number, any>>({})
 const myResponse = ref<QuestionnaireResponseVO | null>(null)
 /** 是否已报名（决定按钮文案与提交后的提示） */
 const isUpdate = computed(() => !!myResponse.value)
+/** 是否为活动反馈问卷（type=2），文案需与报名问卷区分 */
+const isFeedback = computed(() => detail.value?.type === 2)
+/** 提交按钮文案：反馈问卷用“提交反馈” */
+const submitLabel = computed(() => (isFeedback.value ? '提交反馈' : '提交报名'))
+/** 已填写时的按钮文案：反馈问卷用“更新反馈内容” */
+const updateLabel = computed(() => (isFeedback.value ? '更新反馈内容' : '更新报名信息'))
 
 /** 解析后端存储的题目 JSON，异常或格式不符时返回空列表 */
 const questions = computed<Question[]>(() => {
@@ -51,9 +57,12 @@ const questions = computed<Question[]>(() => {
   }
 })
 
-/** 活动是否已截止（结束时间已到）：截止后不可再报名 */
+/**
+ * 活动是否已截止（结束时间已到）：仅限制报名问卷（type=1）。
+ * 活动反馈问卷（type=2）本身就是活动结束后才发放，不能套用该限制。
+ */
 const expired = computed(() => {
-  if (!detail.value?.endTime) return false
+  if (detail.value?.type !== 1 || !detail.value?.endTime) return false
   return new Date(detail.value.endTime).getTime() <= Date.now()
 })
 
@@ -111,7 +120,15 @@ async function doSubmit() {
     const payload = questions.value.map((q, i) => ({ question: q.title, answer: answers.value[i] ?? '' }))
     await submitResponse(id, JSON.stringify(payload))
     submitted.value = true
-    ElMessage.success(isUpdate.value ? '报名信息已更新' : '提交成功，感谢参与')
+    ElMessage.success(
+      isUpdate.value
+        ? isFeedback.value
+          ? '反馈内容已更新'
+          : '报名信息已更新'
+        : isFeedback.value
+          ? '提交成功，感谢反馈'
+          : '提交成功，感谢参与'
+    )
   } catch {
     // 错误提示已在拦截器统一弹出
   } finally {
@@ -230,8 +247,16 @@ onMounted(async () => {
         <template v-if="submitted">
           <el-result
             icon="success"
-            :title="isUpdate ? '报名信息已更新' : '提交成功'"
-            :sub-title="isUpdate ? '你可以随时重新打开本问卷查看并修改报名信息。' : '感谢你的参与！'"
+            :title="isUpdate ? (isFeedback ? '反馈内容已更新' : '报名信息已更新') : '提交成功'"
+            :sub-title="
+              isUpdate
+                ? isFeedback
+                  ? '你可以随时重新打开本问卷查看并修改反馈内容。'
+                  : '你可以随时重新打开本问卷查看并修改报名信息。'
+                : isFeedback
+                  ? '感谢你的反馈！'
+                  : '感谢你的参与！'
+            "
           />
         </template>
         <!-- 答题表单：按题型渲染单选、多选或填空题，未发布或已截止时整体禁用 -->
@@ -242,7 +267,11 @@ onMounted(async () => {
             type="info"
             show-icon
             :closable="false"
-            title="你已报名该问卷，下方已回显你填写的内容，修改后点击「更新报名信息」保存即可。"
+            :title="
+              isFeedback
+                ? '你已填写过该反馈问卷，下方已回显你填写的内容，修改后点击「更新反馈内容」保存即可。'
+                : '你已报名该问卷，下方已回显你填写的内容，修改后点击「更新报名信息」保存即可。'
+            "
             class="fill__tip"
           />
           <el-form label-position="top" :disabled="detail.status !== 1 || expired">
@@ -267,7 +296,7 @@ onMounted(async () => {
             <el-form-item v-if="questions.length && detail.status === 1 && !expired">
               <div class="fill__submit-row">
                 <el-button type="primary" :loading="submitting" @click="onSubmit">
-                  {{ isUpdate ? '更新报名信息' : '提交报名' }}
+                  {{ isUpdate ? updateLabel : submitLabel }}
                 </el-button>
               </div>
             </el-form-item>

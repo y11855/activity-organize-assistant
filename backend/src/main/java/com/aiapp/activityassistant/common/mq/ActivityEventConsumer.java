@@ -32,9 +32,12 @@ public class ActivityEventConsumer {
     @KafkaListener(topics = ActivityEventPublisher.TOPIC)
     public void onMessage(ConsumerRecord<String, String> record) {
         try {
+            // 反序列化 JSON 字符串为 Map
             Map<String, String> value = objectMapper.readValue(
-                    record.value(), new TypeReference<Map<String, String>>() {});
+                    record.value(), new TypeReference<Map<String, String>>() {
+                    });
             Long ownerId = Long.valueOf(String.valueOf(value.get("ownerId")));
+            // 写动态+清缓存
             dashboardService.recordEvent(ownerId,
                     String.valueOf(value.get("type")),
                     String.valueOf(value.get("content")));

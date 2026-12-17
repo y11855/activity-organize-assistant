@@ -272,21 +272,24 @@ CREATE TABLE `message` (
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '站内消息';
 
 -- ----------------------------------------------------------------------
--- 活动群聊消息表（活动 1:N，参与者实时讨论）
+-- 聊天消息表（发送时先进 Redis 缓冲，定时任务批量落库，作为持久化历史）
 -- ----------------------------------------------------------------------
 DROP TABLE IF EXISTS `chat_message`;
 CREATE TABLE `chat_message` (
-  `id`          BIGINT       NOT NULL COMMENT '主键（雪花 ID）',
+  `id`          BIGINT       NOT NULL COMMENT '主键（雪花 ID，发送时生成）',
   `activity_id` BIGINT       NOT NULL COMMENT '活动 ID',
   `sender_id`   BIGINT       NOT NULL COMMENT '发送人 ID',
-  `sender_name` VARCHAR(64)  NOT NULL COMMENT '发送人昵称（冗余存储）',
-  `content`     VARCHAR(500) NOT NULL COMMENT '消息内容',
-  `create_time` DATETIME     NULL COMMENT '创建时间',
+  `sender_name` VARCHAR(64)  NOT NULL COMMENT '发送人昵称快照',
+  `type`        VARCHAR(16)  NOT NULL DEFAULT 'text' COMMENT '消息类型: text/image/voice',
+  `content`     VARCHAR(500) NULL COMMENT '文本内容；媒体消息可作为补充说明',
+  `media_url`   VARCHAR(512) NULL COMMENT '图片或语音访问地址',
+  `duration`    INT          NULL COMMENT '语音时长（秒）',
+  `create_time` DATETIME     NULL COMMENT '发送时间',
   `update_time` DATETIME     NULL COMMENT '更新时间',
   `deleted`     TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除: 0正常 1已删除',
   PRIMARY KEY (`id`),
-  KEY `idx_activity_time` (`activity_id`, `create_time`)
-) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '活动群聊消息';
+  KEY `idx_chat_activity_time` (`activity_id`, `create_time`)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = '聊天消息';
 
 -- ----------------------------------------------------------------------
 -- 活动资料文件表（活动 1:N，参与者上传的策划书 / PPT / 小票照片等）

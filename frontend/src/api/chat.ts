@@ -14,7 +14,7 @@ export interface SendChatMessagePayload {
   duration?: number
 }
 
-/** 拉取活动聊天记录（按时间正序，后端存 Redis 不落库） */
+/** 拉取活动聊天记录（按时间正序，优先读 Redis 缓存，不足时由后端从数据库补齐） */
 export function listChatMessages(activityId: string, limit = 50) {
   return request<ChatMessageVO[]>({
     url: `/activities/${activityId}/chat/messages`,
@@ -23,7 +23,7 @@ export function listChatMessages(activityId: string, limit = 50) {
   })
 }
 
-/** 发送聊天消息（后端写入 Redis 后通过 WebSocket 广播） */
+/** 发送聊天消息（后端先写 Redis 并广播，随后由定时任务批量落库） */
 export function sendChatMessage(activityId: string, payload: SendChatMessagePayload) {
   return request<ChatMessageVO>({
     url: `/activities/${activityId}/chat/messages`,

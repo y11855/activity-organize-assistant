@@ -48,6 +48,7 @@ public class ActivityEventPublisher {
         // 存中文描述，大屏实时动态可直接展示
         message.put("type", type.getDescription());
         message.put("ownerId", String.valueOf(ownerId));
+        // 存关联活动 ID，为空表示无关联活动，大屏实时动态可直接展示
         message.put("activityId", activityId == null ? "" : String.valueOf(activityId));
         message.put("content", content == null ? "" : content);
         message.put("time", LocalDateTime.now().format(TIME_FORMAT));

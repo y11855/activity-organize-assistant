@@ -25,9 +25,21 @@ const listRef = ref<HTMLDivElement>()
 // 隐藏的图片选择框，由「图片」按钮触发
 const imageInput = ref<HTMLInputElement>()
 
-// WebSocket 实例与重连定时器；closed 标记组件已卸载，避免卸载后继续重连
+// WebSocket 实例与两个定时器：retryTimer 负责断线重连，heartbeatTimer 负责心跳
 let socket: WebSocket | null = null
 let retryTimer: number | undefined
+let heartbeatTimer: number | undefined
+// 最近一次收到 pong 的时间戳，用来判断连接是否真的还活着
+let lastPongAt = 0
+// 指数退避：重连间隔从 1 秒开始逐次翻倍，最多 30 秒，连接成功后重置
+let retryDelay = 1000
+const MAX_RETRY_DELAY = 30000
+// 心跳间隔 25 秒；连续 60 秒收不到 pong 就判定连接已僵死
+const HEARTBEAT_INTERVAL = 25000
+const HEARTBEAT_TIMEOUT = 60000
+// 是否已经成功连上过：用于区分「首次连接」与「断线重连」，避免重复拉取历史
+let hasOpened = false
+// closed 标记组件已卸载，避免卸载后继续重连
 let closed = false
 
 // —— 语音录制状态 ——
@@ -62,7 +74,7 @@ function append(message: ChatMessageVO) {
   scrollToBottom()
 }
 
-/** 拉取当前活动的历史消息并定位到底部（后端存 Redis，仅保留最近消息） */
+/** 拉取当前活动的历史消息并定位到底部（进入页面与重连后都会调用，后端存 Redis 仅保留最近消息） */
 async function loadHistory() {
   try {
     messages.value = await listChatMessages(props.activityId)
@@ -73,8 +85,10 @@ async function loadHistory() {
 }
 
 /**
- * 建立 WebSocket 连接；断线后 5 秒自动重连，组件卸载后不再重连。
- * 连接前先取一次性握手票据，URL 中不再出现可长期复用的登录令牌。
+ * 建立 WebSocket 连接：先取一次性握手票据，再用票据建立连接。
+ *
+ * 连接成功后重置退避间隔、启动心跳；如果是重连，还会重新拉取一次历史，
+ * 补齐「假在线」期间漏掉的推送（append 按消息 ID 去重，不会出现重复气泡）。
  */
 function connect() {
   if (closed) {
@@ -91,27 +105,74 @@ function connect() {
       )
       socket.onopen = () => {
         connected.value = true
+        // 连上说明服务可用，退避间隔回到最短，下次断线仍从 1 秒开始
+        retryDelay = 1000
+        lastPongAt = Date.now()
+        startHeartbeat()
+        // 首次连接的历史已由挂载时加载，只有重连才需要再补一次
+        if (hasOpened) {
+          loadHistory()
+        }
+        hasOpened = true
       }
       socket.onmessage = (event) => {
+        let payload: ChatMessageVO | { type: string }
         try {
-          append(JSON.parse(event.data) as ChatMessageVO)
+          payload = JSON.parse(event.data)
         } catch {
-          // 忽略非 JSON 心跳帧
+          return
         }
+        // 心跳应答只刷新时间戳，不渲染成聊天气泡
+        if (payload.type === 'pong') {
+          lastPongAt = Date.now()
+          return
+        }
+        append(payload as ChatMessageVO)
       }
       socket.onclose = () => {
         connected.value = false
-        if (!closed) {
-          retryTimer = window.setTimeout(connect, 5000)
-        }
+        stopHeartbeat()
+        scheduleReconnect()
       }
     })
     .catch(() => {
-      // 票据获取失败（如登录已过期）按断线处理，交给重试逻辑
-      if (!closed) {
-        retryTimer = window.setTimeout(connect, 5000)
-      }
+      // 票据获取失败（如登录已过期）按断线处理，同样走退避重连
+      scheduleReconnect()
     })
+}
+
+/**
+ * 指数退避重连：第 1 次等 1 秒、第 2 次 2 秒、第 3 次 4 秒……最多 30 秒。
+ * 服务重启或网络整体故障时，客户端不会整齐地每 5 秒重试一次，避免把刚恢复的服务打满。
+ */
+function scheduleReconnect() {
+  if (closed) {
+    return
+  }
+  window.clearTimeout(retryTimer)
+  retryTimer = window.setTimeout(connect, retryDelay)
+  retryDelay = Math.min(retryDelay * 2, MAX_RETRY_DELAY)
+}
+
+/** 启动心跳：每 25 秒发一次 ping；超过 60 秒没收到 pong 就主动断开，交给重连逻辑处理 */
+function startHeartbeat() {
+  stopHeartbeat()
+  heartbeatTimer = window.setInterval(() => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      return
+    }
+    if (Date.now() - lastPongAt > HEARTBEAT_TIMEOUT) {
+      // 连接已僵死：主动 close 触发 onclose，由退避逻辑重新建立连接
+      socket.close()
+      return
+    }
+    socket.send(JSON.stringify({ type: 'ping' }))
+  }, HEARTBEAT_INTERVAL)
+}
+
+/** 停止心跳定时器，连接关闭与组件卸载时都要调用 */
+function stopHeartbeat() {
+  window.clearInterval(heartbeatTimer)
 }
 
 /** 发送文本消息：内容去空白后提交，成功后清空输入并追加到列表 */
@@ -209,7 +270,7 @@ async function compressImage(file: File): Promise<{ blob: Blob; fileName: string
 
 /**
  * 上传媒体并发送消息：先上传拿访问地址，再以 image/voice 类型发送；
- * 服务端只落盘不建库记录，聊天记录写入 Redis。
+ * 媒体文件只落盘不建库记录，聊天消息由服务端先写 Redis 再异步落库。
  */
 async function sendMedia(
   type: 'image' | 'voice',
@@ -330,10 +391,11 @@ onMounted(() => {
   connect()
 })
 
-// 卸载时标记关闭并释放连接与录音资源，防止内存泄漏与离开后仍上传
+// 卸载时标记关闭并释放连接、定时器与录音资源，防止内存泄漏与离开后仍上传
 onUnmounted(() => {
   closed = true
   window.clearTimeout(retryTimer)
+  stopHeartbeat()
   socket?.close()
   if (recorder && recorder.state !== 'inactive') {
     // 丢弃未完成的录音，不再触发上传

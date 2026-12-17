@@ -27,8 +27,8 @@ import java.util.Map;
  * Spring Web 控制器：活动群聊，历史记录与媒体上传走 REST，实时消息走 WebSocket 广播。
  *
  * 要求 {@code activity:view} 权限；仅活动发起人与参与成员可进入对应群聊。
- * 聊天记录不落数据库：最近消息存 Redis，图片与语音只落盘并返回访问地址；
- * 在线推送由 {@link ChatSocketHandler} 完成，未在线的成员下次拉取历史时补齐。
+ * 消息发送时先写入 Redis（最近消息缓存 + 待入库缓冲），由定时任务批量落库；
+ * 图片与语音只落盘并返回访问地址；在线推送由 {@link ChatSocketHandler} 完成。
  */
 @Tag(name = "活动群聊")
 @RestController
@@ -44,7 +44,7 @@ public class ChatController {
      * 拉取活动聊天记录。
      *
      * 按时间正序返回最近若干条消息，用于进入群聊时补齐历史；数量由 {@code limit}
-     * 控制，缺省 50 条，数据来自 Redis 中每个活动的最近消息列表。
+     * 控制，缺省 50 条，优先读取 Redis 最近消息，缓存不足时从数据库补齐。
      *
      * @param id 活动主键
      * @param limit 拉取条数
@@ -60,14 +60,15 @@ public class ChatController {
     /**
      * 发送聊天消息（文本 / 图片 / 语音）。
      *
-     * 先写入 Redis 最近消息列表再广播，不落数据库；广播失败不影响发送结果。
-     * 图片与语音需先调用 {@link #uploadMedia} 上传拿到地址，再把地址放入 {@code mediaUrl}。
+     * 先写入 Redis 最近消息列表与待入库缓冲再广播，由定时任务批量落库；
+     * 广播失败不影响发送结果。图片与语音需先调用 {@link #uploadMedia} 上传拿到地址，
+     * 再把地址放入 {@code mediaUrl}。
      *
      * @param id 活动主键
      * @param dto 消息内容与类型
      * @return 已写入的消息视图对象
      */
-    @Operation(summary = "发送聊天消息（文本/图片/语音，保存到 Redis 后通过 WebSocket 广播）")
+    @Operation(summary = "发送聊天消息（文本/图片/语音，写入 Redis 后广播并异步落库）")
     @PostMapping("/{id}/chat/messages")
     public Result<ChatMessageVO> send(@PathVariable Long id, @Valid @RequestBody ChatMessageDTO dto) {
         ChatMessageVO message = chatService.send(id, dto);

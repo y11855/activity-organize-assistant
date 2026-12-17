@@ -34,6 +34,16 @@ describe('messageTarget', () => {
   it('模块类消息跳到固定路径', () => {
     expect(messageTarget({ msgType: 'task_assigned' })).toBe('/tasks')
     expect(messageTarget({ msgType: 'reminder' })).toBe('/reminders')
+  })
+
+  it('活动反馈消息从正文解析问卷 ID 直达填写页', () => {
+    expect(
+      messageTarget({
+        msgType: 'activity_feedback',
+        content: '诚邀您填写反馈问卷：/questionnaires/2131703105153273858/fill'
+      })
+    ).toBe('/questionnaires/2131703105153273858/fill')
+    // 正文没有问卷链接时回退到问卷列表
     expect(messageTarget({ msgType: 'activity_feedback' })).toBe('/questionnaires')
   })
 

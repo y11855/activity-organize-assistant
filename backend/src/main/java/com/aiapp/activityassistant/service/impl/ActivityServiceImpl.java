@@ -494,11 +494,12 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
             return mvo;
         }).collect(Collectors.toList()));
 
-        // 任务列表
+        // 任务列表：状态统一换算，已过截止时间的未完成任务以已逾期展示
         List<TaskAssignment> tasks = taskService.listByActivity(id);
         vo.setTasks(tasks.stream().map(t -> {
             TaskVO tvo = new TaskVO();
             BeanUtils.copyProperties(t, tvo);
+            tvo.setStatus(taskService.resolveDisplayStatus(t));
             return tvo;
         }).collect(Collectors.toList()));
 
@@ -692,6 +693,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
 
     /**
      * 活动创建成功后通知被勾选的成员：已参与该活动。
+     *
+     * 发起人可以选择自己作为成员，但无需给自己发「已参与」通知，因此跳过创建人；
      * 通知失败只记录日志，不影响活动创建结果。
      */
     private void notifyMembersJoined(Activity activity, List<Long> memberIds) {
@@ -700,6 +703,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         }
         String title = activity.getTitle() == null ? "活动" : activity.getTitle();
         for (Long memberId : new LinkedHashSet<>(memberIds)) {
+            // 跳过空值与发起人本人：自己的活动不需要「你已参与」的提醒
             if (memberId == null || memberId.equals(activity.getCreatorId())) {
                 continue;
             }

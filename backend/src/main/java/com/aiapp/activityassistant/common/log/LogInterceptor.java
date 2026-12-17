@@ -46,8 +46,8 @@ public class LogInterceptor implements HandlerInterceptor {
     /**
      * 不需要采集的路径（正则）：聊天收发与媒体上传。
      *
-     * 聊天记录设计要求不落数据库，日志表若记录正文与媒体地址会形成长期留存，
-     * 因此这些接口整体跳过采集，避免聊天内容进入 sys_log。
+     * 聊天内容涉及用户隐私，虽然会持久化到业务表，但日志表若再记录正文与媒体地址
+     * 会形成额外留存，因此这些接口整体跳过采集，避免聊天内容进入 sys_log。
      */
     private static final List<Pattern> IGNORED_PATTERNS = List.of(
             Pattern.compile("^/activities/\\d+/chat/.*$"));

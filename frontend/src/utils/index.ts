@@ -38,7 +38,7 @@ export function downloadBlob(blob: Blob, filename: string) {
  * 站内消息点击后的跳转地址：按消息类型落到对应业务模块。
  * 返回空串表示该消息没有对应模块（如系统通知），前端只标记已读、不跳转。
  */
-export function messageTarget(msg: Pick<MessageVO, 'msgType' | 'activityId'>): string {
+export function messageTarget(msg: Pick<MessageVO, 'msgType' | 'activityId' | 'content'>): string {
   // 活动类消息都带活动 ID，用于拼接详情页地址
   const id = msg.activityId ? String(msg.activityId) : ''
   switch (msg.msgType) {
@@ -58,11 +58,17 @@ export function messageTarget(msg: Pick<MessageVO, 'msgType' | 'activityId'>): s
       // 定时提醒 → 提醒模块
       return '/reminders'
     case 'activity_feedback':
-      // 活动反馈 → 问卷模块
-      return '/questionnaires'
+      // 活动反馈 → 从正文中解析问卷 ID，直接进入填写页；解析不到再回退问卷列表
+      return feedbackFillPath(msg.content)
     default:
       return ''
   }
+}
+
+/** 从活动反馈消息正文里取出问卷 ID，拼出填写页地址；没有链接时回退到问卷列表 */
+function feedbackFillPath(content?: string): string {
+  const matched = content?.match(/\/questionnaires\/(\d+)/)
+  return matched ? `/questionnaires/${matched[1]}/fill` : '/questionnaires'
 }
 
 type DebouncedFn<T extends (...args: any[]) => any> = ((...args: Parameters<T>) => void) & {

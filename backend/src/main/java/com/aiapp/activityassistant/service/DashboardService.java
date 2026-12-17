@@ -11,7 +11,7 @@ import com.aiapp.activityassistant.vo.DashboardOverviewVO;
 public interface DashboardService {
 
     /**
-     * 大屏概览：Redis 缓存 60 秒，消息队列事件会主动失效。
+     * 大屏概览：Redis 缓存 30 秒，消息队列事件会主动失效。
      */
     DashboardOverviewVO overview(Long userId);
 

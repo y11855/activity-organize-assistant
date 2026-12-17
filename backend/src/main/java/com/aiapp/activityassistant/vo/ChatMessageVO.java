@@ -8,8 +8,9 @@ import java.time.LocalDateTime;
 /**
  * 响应 VO：聊天消息的展示数据结构（文本 / 图片 / 语音）。
  *
- * 聊天记录只保存在 Redis 的最近消息列表中，不写入数据库；
- * 图片与语音仅保存访问地址，媒体文件本身落盘在 {@code /api/uploads/chat-media} 下。
+ * 消息发送时先写入 Redis 最近消息缓存，再由定时任务批量写入 chat_message 表；
+ * 读取时优先取 Redis，缓存不足时回源数据库。图片与语音仅保存访问地址，
+ * 媒体文件本身落盘在 {@code /api/uploads/chat-media} 下。
  */
 @Data
 @Schema(description = "聊天消息")

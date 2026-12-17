@@ -117,7 +117,8 @@ public class FeedbackNotifyScheduler {
         }
         String content = template
                 .replace("{activityName}", activity.getTitle() == null ? "活动" : activity.getTitle())
-                .replace("{feedbackUrl}", "/questionnaires/" + feedbackQId);
+                // 前端填写页路由是 /questionnaires/{id}/fill，链接带上 /fill 才能直接打开
+                .replace("{feedbackUrl}", "/questionnaires/" + feedbackQId + "/fill");
         String title = "【活动反馈】" + (activity.getTitle() == null ? "活动已结束" : activity.getTitle());
 
         // 5. 逐个发消息（去重 respondentId）

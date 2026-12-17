@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 业务实现：任务分工领域的具体逻辑（权限校验、派发、完成与缓存失效）。
@@ -50,6 +51,10 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     private static final DateTimeFormatter DEADLINE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     /** 截止前提醒的提前量（小时） */
     private static final long REMIND_LEAD_HOURS = 1;
+    /** 状态取值：待开始、进行中与逾期（已完成不在推导范围内） */
+    private static final int STATUS_PENDING = 0;
+    private static final int STATUS_IN_PROGRESS = 1;
+    private static final int STATUS_OVERDUE = 3;
 
     /**
      * ActivityService 与本类存在构造器依赖环（ActivityService 详情聚合需要 TaskService），
@@ -130,17 +135,31 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     /**
      * 分页查询当前用户被分配的任务，按状态与截止时间升序排列。
      *
+     * 逾期没有独立状态，筛选与展示都按「未完成 + 已过截止时间」动态换算：
+     * 选「已逾期」时匹配未完成的过期任务，选「待开始/进行中」时排除这些任务，
+     * 避免筛选结果与列表上的状态标签互相矛盾。
+     *
      * 活动标题批量补齐，避免逐条查询活动表。
      */
     @Override
     public PageVO<MyTaskVO> listMine(Integer status, PageQuery query) {
         Long currentUserId = UserContext.getCurrentUserId();
-        Page<TaskAssignment> page = page(new Page<>(query.getPage(), query.getSize()),
-                new LambdaQueryWrapper<TaskAssignment>()
-                        .eq(TaskAssignment::getAssigneeId, currentUserId)
-                        .eq(status != null, TaskAssignment::getStatus, status)
-                        .orderByAsc(TaskAssignment::getStatus)
-                        .orderByAsc(TaskAssignment::getDeadline));
+        LocalDateTime now = LocalDateTime.now();
+        LambdaQueryWrapper<TaskAssignment> wrapper = new LambdaQueryWrapper<TaskAssignment>()
+                .eq(TaskAssignment::getAssigneeId, currentUserId)
+                .orderByAsc(TaskAssignment::getStatus)
+                .orderByAsc(TaskAssignment::getDeadline);
+        if (status != null && status == STATUS_OVERDUE) {
+            wrapper.in(TaskAssignment::getStatus, STATUS_PENDING, STATUS_IN_PROGRESS)
+                    .lt(TaskAssignment::getDeadline, now);
+        } else if (status != null && (status == STATUS_PENDING || status == STATUS_IN_PROGRESS)) {
+            wrapper.eq(TaskAssignment::getStatus, status)
+                    .and(w -> w.isNull(TaskAssignment::getDeadline)
+                            .or().ge(TaskAssignment::getDeadline, now));
+        } else if (status != null) {
+            wrapper.eq(TaskAssignment::getStatus, status);
+        }
+        Page<TaskAssignment> page = page(new Page<>(query.getPage(), query.getSize()), wrapper);
         List<TaskAssignment> tasks = page.getRecords();
         if (tasks.isEmpty()) {
             return PageVO.of(new ArrayList<>(), page.getTotal(), page.getCurrent(), page.getSize());
@@ -153,6 +172,8 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
             MyTaskVO vo = new MyTaskVO();
             BeanUtils.copyProperties(t, vo);
             vo.setActivityTitle(titleMap.getOrDefault(t.getActivityId(), ""));
+            // 覆盖数据库中的原始状态，过期的未完成任务以「已逾期」展示
+            vo.setStatus(resolveDisplayStatus(t));
             return vo;
         }).collect(Collectors.toList());
         return PageVO.of(records, page.getTotal(), page.getCurrent(), page.getSize());
@@ -169,8 +190,29 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
     }
 
     /**
-     * 扫描并提醒即将到期的任务，每条任务只提醒一次。
+     * 推导任务的展示状态：未完成且已过截止时间的任务返回已逾期（3）。
      *
+     * 已完成的任务即使过了截止时间也保持已完成；没有截止时间的任务不判逾期。
+     */
+    @Override
+    public int resolveDisplayStatus(TaskAssignment task) {
+        Integer status = task.getStatus();
+        if (status == null) {
+            return STATUS_PENDING;
+        }
+        boolean unfinished = status == STATUS_PENDING || status == STATUS_IN_PROGRESS;
+        if (unfinished && task.getDeadline() != null && task.getDeadline().isBefore(LocalDateTime.now())) {
+            return STATUS_OVERDUE;
+        }
+        return status;
+    }
+
+    /**
+     * 扫描并提醒即将到期的任务，并为从未提醒过的已逾期任务补发一条逾期提醒。
+     *
+     * 即将到期的窗口固定为「现在 ~ 现在+1 小时」，必须含下界，否则已过期的任务
+     * 会被当成即将截止反复播报；已过截止时间且从未提醒的任务单独走逾期文案并打标记，
+     * 避免服务重启后它们一直留在扫描结果里。
      * 未指定负责人的任务直接打上提醒标记，避免每分钟被重复扫到；
      * 发送失败的不打标记，留给下一轮调度兜底重试。
      *
@@ -178,36 +220,72 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
      */
     @Override
     public int remindUpcomingDeadlines() {
-        LocalDateTime deadlineLine = LocalDateTime.now().plusHours(REMIND_LEAD_HOURS);
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime deadlineLine = now.plusHours(REMIND_LEAD_HOURS);
         // 未完成（待开始/进行中）且即将到期、尚未提醒过的任务
         List<TaskAssignment> upcoming = list(new LambdaQueryWrapper<TaskAssignment>()
                 .in(TaskAssignment::getStatus, 0, 1)
                 .isNotNull(TaskAssignment::getDeadline)
+                .ge(TaskAssignment::getDeadline, now)
                 .le(TaskAssignment::getDeadline, deadlineLine)
                 .and(w -> w.isNull(TaskAssignment::getDeadlineReminded)
                         .or().eq(TaskAssignment::getDeadlineReminded, 0)));
-        if (upcoming.isEmpty()) {
+        // 已过截止时间但从未提醒过的任务：补发逾期提醒，防止被下次扫描当作即将截止
+        List<TaskAssignment> overdue = list(new LambdaQueryWrapper<TaskAssignment>()
+                .in(TaskAssignment::getStatus, 0, 1)
+                .isNotNull(TaskAssignment::getDeadline)
+                .lt(TaskAssignment::getDeadline, now)
+                .and(w -> w.isNull(TaskAssignment::getDeadlineReminded)
+                        .or().eq(TaskAssignment::getDeadlineReminded, 0)));
+        if (upcoming.isEmpty() && overdue.isEmpty()) {
             return 0;
         }
         // 批量补活动标题，用于拼接提醒文案
-        List<Long> activityIds = upcoming.stream().map(TaskAssignment::getActivityId).distinct().toList();
+        List<Long> activityIds = Stream.concat(upcoming.stream(), overdue.stream())
+                .map(TaskAssignment::getActivityId)
+                .distinct()
+                .toList();
         Map<Long, String> titleMap = activityService.listByIds(activityIds).stream()
                 .collect(Collectors.toMap(Activity::getId, a -> a.getTitle() == null ? "" : a.getTitle()));
+        int reminded = notifyTasks(upcoming, titleMap, false) + notifyTasks(overdue, titleMap, true);
+        if (reminded > 0) {
+            log.info("[任务提醒] 本轮提醒 {} 个任务", reminded);
+        }
+        return reminded;
+    }
+
+    /**
+     * 逐条发送提醒并打上已提醒标记，返回本轮成功条数。
+     *
+     * @param tasks    待提醒任务
+     * @param titleMap 活动 ID 到标题的映射
+     * @param overdue  true 表示逾期补提醒，标题与正文使用「已逾期」口径
+     */
+    private int notifyTasks(List<TaskAssignment> tasks, Map<Long, String> titleMap, boolean overdue) {
         int reminded = 0;
-        for (TaskAssignment task : upcoming) {
+        for (TaskAssignment task : tasks) {
             // 未指定负责人的任务无需提醒，直接标记避免反复扫描
             if (task.getAssigneeId() == null) {
                 task.setDeadlineReminded(1);
                 updateById(task);
                 continue;
             }
+            String deadline = task.getDeadline().format(DEADLINE_FORMAT);
+            String activityTitle = titleMap.getOrDefault(task.getActivityId(), "");
             try {
-                messageService.send(task.getAssigneeId(),
-                        "任务即将截止：" + task.getTitle(),
-                        "你在活动「" + titleMap.getOrDefault(task.getActivityId(), "") + "」中的任务「"
-                                + task.getTitle() + "」将于 " + task.getDeadline().format(DEADLINE_FORMAT)
-                                + " 截止，请尽快完成。",
-                        task.getActivityId(), MessageType.TASK_ASSIGNED);
+                if (overdue) {
+                    messageService.send(task.getAssigneeId(),
+                            "任务已逾期：" + task.getTitle(),
+                            "你在活动「" + activityTitle + "」中的任务「" + task.getTitle()
+                                    + "」已于 " + deadline + " 截止，请尽快完成。",
+                            task.getActivityId(), MessageType.TASK_ASSIGNED);
+                } else {
+                    messageService.send(task.getAssigneeId(),
+                            "任务即将截止：" + task.getTitle(),
+                            "你在活动「" + activityTitle + "」中的任务「" + task.getTitle()
+                                    + "」将于 " + deadline + " 截止，请尽快完成。",
+                            task.getActivityId(), MessageType.TASK_ASSIGNED);
+                }
                 task.setDeadlineReminded(1);
                 updateById(task);
                 reminded++;
@@ -215,9 +293,6 @@ public class TaskServiceImpl extends ServiceImpl<TaskAssignmentMapper, TaskAssig
                 // 发送失败不标记，下一分钟调度会自动重试
                 log.error("[任务提醒] 发送失败, taskId={}, assigneeId={}", task.getId(), task.getAssigneeId(), e);
             }
-        }
-        if (reminded > 0) {
-            log.info("[任务提醒] 本轮提醒 {} 个即将截止的任务", reminded);
         }
         return reminded;
     }

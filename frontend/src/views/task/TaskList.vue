@@ -92,7 +92,6 @@ onMounted(loadList)
           >
             <el-option label="全部状态" :value="''" />
             <el-option label="待开始" :value="0" />
-            <el-option label="进行中" :value="1" />
             <el-option label="已完成" :value="2" />
             <el-option label="已逾期" :value="3" />
           </el-select>

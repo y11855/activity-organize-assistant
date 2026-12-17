@@ -2,6 +2,7 @@ package com.aiapp.activityassistant.ws;
 
 import com.aiapp.activityassistant.vo.ChatMessageVO;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -17,10 +18,12 @@ import org.springframework.web.socket.WebSocketSession;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -36,6 +39,8 @@ class ChatSocketHandlerTest {
     @Mock
     private StringRedisTemplate stringRedisTemplate;
     @Mock
+    private ChatOfflineQueue chatOfflineQueue;
+    @Mock
     private WebSocketSession firstSession;
     @Mock
     private WebSocketSession secondSession;
@@ -46,7 +51,9 @@ class ChatSocketHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new ChatSocketHandler(objectMapper, stringRedisTemplate);
+        handler = new ChatSocketHandler(objectMapper, stringRedisTemplate, chatOfflineQueue);
+        // 默认没有离线消息；需要补发场景的用例可单独覆盖该桩
+        lenient().when(chatOfflineQueue.drain(any(), any())).thenReturn(List.of());
     }
 
     @Test
@@ -97,5 +104,39 @@ class ChatSocketHandlerTest {
         handler.broadcast(10L, new ChatMessageVO());
 
         verify(stringRedisTemplate, never()).convertAndSend(eq("activity:chat:channel:10"), any());
+    }
+
+    @Test
+    @DisplayName("连接建立时补发离线队列中的消息")
+    void deliversOfflineMessagesOnConnect() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 10L);
+        attributes.put(ChatSocketHandler.ATTR_USER_ID, 2L);
+        when(secondSession.getAttributes()).thenReturn(attributes);
+        ChatMessageVO pending = new ChatMessageVO();
+        pending.setContent("离线消息");
+        when(chatOfflineQueue.drain(10L, 2L)).thenReturn(List.of(pending));
+        when(objectMapper.writeValueAsString(pending)).thenReturn("{\"content\":\"离线消息\"}");
+
+        handler.afterConnectionEstablished(secondSession);
+
+        verify(chatOfflineQueue).markOnline(10L, 2L);
+        verify(secondSession).sendMessage(new TextMessage("{\"content\":\"离线消息\"}"));
+    }
+
+    @Test
+    @DisplayName("收到心跳会续期在线标记并回 pong")
+    void heartbeatRefreshesOnlineStateAndRepliesPong() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 10L);
+        attributes.put(ChatSocketHandler.ATTR_USER_ID, 2L);
+        when(secondSession.getAttributes()).thenReturn(attributes);
+        when(objectMapper.readTree("{\"type\":\"ping\"}"))
+                .thenReturn(JsonNodeFactory.instance.objectNode().put("type", "ping"));
+
+        handler.handleTextMessage(secondSession, new TextMessage("{\"type\":\"ping\"}"));
+
+        verify(chatOfflineQueue).markOnline(10L, 2L);
+        verify(secondSession).sendMessage(new TextMessage("{\"type\":\"pong\"}"));
     }
 }
