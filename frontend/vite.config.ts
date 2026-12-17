@@ -11,6 +11,8 @@ import { fileURLToPath, URL } from 'node:url'
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   // CDN 地址：配置后打包产物中的 js/css/图片会引用 CDN 域名，留空则走同域
+  // 【答辩·CDN】base 是 Vite 的"资源前缀"，构建时会被拼到 index.html 所有 script/link 前面。
+  // 【答辩·CDN】优先级：命令行环境变量 > .env 文件 > 兜底 '/'，所以同一份源码能"同域/CDN"两种部署，不用改代码。
   const cdnBase = process.env.VITE_CDN_BASE || env.VITE_CDN_BASE || '/'
   return {
     base: cdnBase,
@@ -64,7 +66,7 @@ export default defineConfig(({ mode }) => {
         }
       }
     },
-    // 单元测试：jsdom 提供浏览器环境，覆盖率只统计 src/utils 与 src/components
+    // 单元测试：jsdom 提供浏览器环境，覆盖率统计工具函数、基础组件、状态、请求封装与路由守卫
     test: {
       environment: 'jsdom',
       include: ['src/**/*.spec.ts'],
@@ -76,7 +78,13 @@ export default defineConfig(({ mode }) => {
         provider: 'v8',
         reporter: ['text', 'html'],
         reportsDirectory: 'coverage',
-        include: ['src/utils/**/*.ts', 'src/components/**/*.vue'],
+        include: [
+          'src/utils/**/*.ts',
+          'src/components/**/*.vue',
+          'src/stores/**/*.ts',
+          'src/api/request.ts',
+          'src/router/**/*.ts'
+        ],
         exclude: ['src/**/*.spec.ts']
       }
     }
