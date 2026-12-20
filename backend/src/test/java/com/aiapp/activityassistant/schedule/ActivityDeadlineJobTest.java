@@ -18,33 +18,35 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 单元测试：活动截止问卷调度器的锁与异常释放。
+ * 单元测试：活动截止任务（ActivityDeadlineJob）的锁与异常释放。
+ * 加锁与异常隔离由 AbstractLockedJob 统一实现，此处验证其行为。
  */
 @ExtendWith(MockitoExtension.class)
-class ActivityDeadlineSchedulerTest {
+class ActivityDeadlineJobTest {
+
+    private static final String LOCK_KEY = "lock:scheduler:activity-deadline";
 
     @Mock
     private QuestionnaireService questionnaireService;
     @Mock
     private RedisService redisService;
 
-    private ActivityDeadlineScheduler scheduler;
+    private ActivityDeadlineJob job;
 
     @BeforeEach
     void setUp() {
-        scheduler = new ActivityDeadlineScheduler(questionnaireService, redisService);
+        job = new ActivityDeadlineJob(questionnaireService, redisService);
     }
 
     @Test
     @DisplayName("抢锁失败时跳过本轮")
     void skipsWhenLockNotAcquired() {
-        when(redisService.setIfAbsent("lock:scheduler:activity-deadline", "scheduler",
-                Duration.ofSeconds(50))).thenReturn(false);
+        when(redisService.setIfAbsent(LOCK_KEY, "scheduler", Duration.ofSeconds(50))).thenReturn(false);
 
-        scheduler.closeExpiredRegistrations();
+        job.execute();
 
         verify(questionnaireService, never()).closeExpiredQuestionnaires();
-        verify(redisService, never()).delete("lock:scheduler:activity-deadline");
+        verify(redisService, never()).delete(LOCK_KEY);
     }
 
     @Test
@@ -52,9 +54,15 @@ class ActivityDeadlineSchedulerTest {
     void executesAndReleasesLock() {
         when(redisService.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
 
-        scheduler.closeExpiredRegistrations();
+        job.execute();
 
         verify(questionnaireService).closeExpiredQuestionnaires();
-        verify(redisService).delete("lock:scheduler:activity-deadline");
+        verify(redisService).delete(LOCK_KEY);
+    }
+
+    @Test
+    @DisplayName("任务名由锁 key 推导")
+    void nameIsDerivedFromLockKey() {
+        org.junit.jupiter.api.Assertions.assertEquals("activity-deadline", job.name());
     }
 }

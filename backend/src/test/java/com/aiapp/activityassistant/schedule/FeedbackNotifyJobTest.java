@@ -33,10 +33,10 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 单元测试：活动结束反馈通知调度器的锁、跳过条件与通知发送。
+ * 单元测试：活动结束反馈通知任务（FeedbackNotifyJob）的锁、跳过条件与通知发送。
  */
 @ExtendWith(MockitoExtension.class)
-class FeedbackNotifySchedulerTest {
+class FeedbackNotifyJobTest {
 
     private static final String LOCK_KEY = "lock:scheduler:feedback-notify";
 
@@ -53,11 +53,11 @@ class FeedbackNotifySchedulerTest {
     @Mock
     private RedisService redisService;
 
-    private FeedbackNotifyScheduler scheduler;
+    private FeedbackNotifyJob job;
 
     @BeforeEach
     void setUp() {
-        scheduler = new FeedbackNotifyScheduler(activityService, questionnaireService,
+        job = new FeedbackNotifyJob(activityService, questionnaireService,
                 questionnaireMapper, responseMapper, messageService, redisService);
     }
 
@@ -67,7 +67,7 @@ class FeedbackNotifySchedulerTest {
         when(redisService.setIfAbsent(LOCK_KEY, "scheduler", Duration.ofSeconds(50)))
                 .thenReturn(false);
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         verifyNoInteractions(activityService, messageService);
         verify(redisService, never()).delete(LOCK_KEY);
@@ -80,7 +80,7 @@ class FeedbackNotifySchedulerTest {
         when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
                 .thenReturn(List.of());
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         verify(activityService, never()).updateById(any(Activity.class));
         verify(redisService).delete(LOCK_KEY);
@@ -95,7 +95,7 @@ class FeedbackNotifySchedulerTest {
                 .thenReturn(List.of(activity));
         when(questionnaireMapper.selectOne(any())).thenReturn(null);
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         assertEquals(1, activity.getFeedbackNotified());
         assertEquals(3, activity.getStatus());
@@ -116,7 +116,7 @@ class FeedbackNotifySchedulerTest {
         when(questionnaireMapper.selectOne(any())).thenReturn(regQ);
         when(responseMapper.selectList(any())).thenReturn(List.of());
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         assertEquals(1, activity.getFeedbackNotified());
         assertEquals(3, activity.getStatus());
@@ -142,7 +142,7 @@ class FeedbackNotifySchedulerTest {
         when(responseMapper.selectList(any())).thenReturn(List.of(first, duplicate, second, anonymous));
         when(questionnaireService.ensureFeedbackQuestionnaire(10L)).thenReturn(9L);
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         verify(messageService).send(eq(2L), eq("【活动反馈】元旦晚会"),
                 contains("/questionnaires/9"), eq(10L), eq(MessageType.ACTIVITY_FEEDBACK));
@@ -171,7 +171,7 @@ class FeedbackNotifySchedulerTest {
         doThrow(new RuntimeException("send failed")).when(messageService)
                 .send(eq(2L), anyString(), anyString(), eq(10L), any(MessageType.class));
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         verify(messageService).send(eq(3L), anyString(), anyString(), eq(10L),
                 any(MessageType.class));
@@ -186,7 +186,7 @@ class FeedbackNotifySchedulerTest {
         when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
                 .thenThrow(new RuntimeException("db down"));
 
-        scheduler.scanAndNotify();
+        job.execute();
 
         verify(redisService).delete(LOCK_KEY);
     }

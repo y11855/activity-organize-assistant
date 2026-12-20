@@ -59,8 +59,14 @@ template-web/
 │       │   ├── CalendarTool.java
 │       │   ├── FormTool.java
 │       │   └── MessageTool.java
-│       ├── schedule/           # 定时任务
-│       │   └── ReminderScheduler.java  # 每分钟扫描到期提醒
+│       ├── schedule/           # 定时任务（Job 职责分离 + Redis 分布式锁）
+│       │   ├── ScheduledJob.java        # 任务接口：name / execute
+│       │   ├── AbstractLockedJob.java   # 模板基类：抢锁→执行→释放，异常隔离
+│       │   ├── ActivityDeadlineJob.java # 关闭已截止的报名问卷
+│       │   ├── TaskDeadlineJob.java     # 提醒即将到期的任务
+│       │   ├── ReminderJob.java         # 投递到期的站内提醒
+│       │   ├── FeedbackNotifyJob.java   # 活动结束通知填写反馈
+│       │   └── SchedulerTrigger.java    # cron 触发器：每分钟调度上述 4 个 Job
 │       ├── common/             # 通用层（result/exception/context/utils）
 │       ├── config/             # 配置类
 │       ├── ai/                 # 大模型适配（OpenAI/Qwen/Ollama）
