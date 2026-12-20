@@ -889,18 +889,23 @@ class ActivityServiceImplTest {
     }
 
     @Test
-    @DisplayName("详情聚合时成员为空则不查询用户服务")
-    void detailWithNoMembersSkipsUserLookup() {
+    @DisplayName("详情聚合时成员为空仍解析创建人昵称")
+    void detailWithNoMembersStillResolvesCreatorName() {
         Activity activity = activity(1L, CURRENT_USER_ID, null);
         when(activityMapper.selectById(1L)).thenReturn(activity);
         when(redisService.get("cache:activity:detail:1")).thenReturn(null);
         when(materialMapper.selectList(any())).thenReturn(List.of());
         when(taskService.listByActivity(1L)).thenReturn(List.of());
+        User creator = new User();
+        creator.setId(CURRENT_USER_ID);
+        creator.setNickname("创建人");
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(creator);
 
         ActivityVO vo = service.detail(1L);
 
         assertTrue(vo.getMemberNames().isEmpty());
-        verifyNoInteractions(userService);
+        assertEquals("创建人", vo.getCreatorName());
+        verify(userService).getById(CURRENT_USER_ID);
     }
 
     @Test
