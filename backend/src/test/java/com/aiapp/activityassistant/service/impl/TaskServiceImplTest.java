@@ -30,6 +30,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
+
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -181,7 +183,7 @@ class TaskServiceImplTest {
     void remindUpcomingDeadlineSendsMessage() {
         TaskAssignment task = task(1L, 10L, CURRENT_USER_ID);
         task.setDeadline(LocalDateTime.now().plusMinutes(30));
-        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task));
+        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task), List.of());
         Activity activity = new Activity();
         activity.setId(10L);
         activity.setTitle("元旦晚会");
@@ -197,11 +199,29 @@ class TaskServiceImplTest {
     }
 
     @Test
+    @DisplayName("已过期且未提醒的任务补发逾期提醒，不再使用即将截止文案")
+    void remindOverdueTaskSendsOverdueMessage() {
+        TaskAssignment task = task(2L, 10L, CURRENT_USER_ID);
+        task.setDeadline(LocalDateTime.now().minusDays(1));
+        // 第一次查询（即将到期）为空，第二次查询（已过期）命中
+        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(), List.of(task));
+        when(activityService.listByIds(any())).thenReturn(List.of());
+
+        int reminded = service.remindUpcomingDeadlines();
+
+        assertEquals(1, reminded);
+        assertEquals(1, task.getDeadlineReminded());
+        verify(messageService).send(eq(CURRENT_USER_ID), eq("任务已逾期：测试任务"),
+                contains("已于"), eq(10L), eq(MessageType.TASK_ASSIGNED));
+        verify(taskAssignmentMapper).updateById(task);
+    }
+
+    @Test
     @DisplayName("未指定负责人的任务只标记已提醒，不发送消息")
     void taskWithoutAssigneeOnlyMarksReminded() {
         TaskAssignment task = task(1L, 10L, null);
         task.setDeadline(LocalDateTime.now().plusMinutes(30));
-        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task));
+        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task), List.of());
         when(activityService.listByIds(any())).thenReturn(List.of());
 
         int reminded = service.remindUpcomingDeadlines();
@@ -217,7 +237,7 @@ class TaskServiceImplTest {
     void remindFailureDoesNotMarkReminded() {
         TaskAssignment task = task(1L, 10L, CURRENT_USER_ID);
         task.setDeadline(LocalDateTime.now().plusMinutes(30));
-        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task));
+        when(taskAssignmentMapper.selectList(any())).thenReturn(List.of(task), List.of());
         when(activityService.listByIds(any())).thenReturn(List.of());
         doThrow(new RuntimeException("mail failed")).when(messageService)
                 .send(any(), any(), any(), any(), any());
@@ -258,6 +278,30 @@ class TaskServiceImplTest {
         assertEquals("元旦晚会", result.getRecords().get(0).getActivityTitle());
         assertEquals("测试任务", result.getRecords().get(0).getTitle());
         verify(taskAssignmentMapper).selectPage(any(Page.class), any());
+    }
+
+    @Test
+    @DisplayName("未完成且已过截止时间的任务展示为已逾期")
+    void listMineShowsOverdueForExpiredUnfinishedTask() {
+        TaskAssignment expired = task(1L, 10L, CURRENT_USER_ID);
+        expired.setDeadline(LocalDateTime.now().minusHours(2));
+        TaskAssignment finished = task(2L, 10L, CURRENT_USER_ID);
+        finished.setStatus(2);
+        finished.setDeadline(LocalDateTime.now().minusHours(2));
+        Page<TaskAssignment> page = new Page<>(1, 10);
+        page.setRecords(List.of(expired, finished));
+        page.setTotal(2);
+        when(taskAssignmentMapper.selectPage(any(Page.class), any())).thenReturn(page);
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setTitle("元旦晚会");
+        when(activityService.listByIds(any())).thenReturn(List.of(activity));
+
+        PageVO<MyTaskVO> result = service.listMine(null, new PageQuery());
+
+        // 过期未完成 → 3；过期但已完成仍保持 2
+        assertEquals(3, result.getRecords().get(0).getStatus());
+        assertEquals(2, result.getRecords().get(1).getStatus());
     }
 
     private TaskAssignment task(Long id, Long activityId, Long assigneeId) {

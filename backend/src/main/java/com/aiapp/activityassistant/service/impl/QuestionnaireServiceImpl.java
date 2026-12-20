@@ -160,9 +160,12 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
 
     /**
      * 分页查询我创建的活动下的问卷，并补报名人数。
+     *
+     * 报名问卷（type=1）与活动反馈问卷（type=2）分开展示，由 type 参数筛选，
+     * 不传时只返回报名问卷。
      */
     @Override
-    public PageVO<QuestionnaireVO> listMine(PageQuery query) {
+    public PageVO<QuestionnaireVO> listMine(PageQuery query, Integer type) {
         Long currentUserId = UserContext.getCurrentUserId();
         List<Activity> myActivities = activityService.list(new LambdaQueryWrapper<Activity>()
                 .eq(Activity::getCreatorId, currentUserId));
@@ -170,9 +173,12 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
             return PageVO.of(new ArrayList<>(), 0L, query.getPage(), query.getSize());
         }
         List<Long> activityIds = myActivities.stream().map(Activity::getId).toList();
+        // 按问卷类型筛选：默认报名问卷，传 2 时展示活动反馈问卷
+        int queryType = type == null ? 1 : type;
         Page<Questionnaire> page = page(new Page<>(query.getPage(), query.getSize()),
                 new LambdaQueryWrapper<Questionnaire>()
                         .in(Questionnaire::getActivityId, activityIds)
+                        .eq(Questionnaire::getType, queryType)
                         .orderByDesc(Questionnaire::getCreateTime));
         List<QuestionnaireVO> records = toVOs(page.getRecords());
         fillResponseCount(records);
@@ -751,10 +757,13 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
     }
 
     /**
-     * 分页查询当前用户已报名的问卷，按报名时间倒序，已取消报名的记录不计入。
+     * 分页查询当前用户已填写过的问卷，按提交时间倒序，已取消报名的记录不计入。
+     *
+     * 报名问卷（type=1）与活动反馈问卷（type=2）分开展示，由 type 参数筛选，
+     * 不传时只返回报名问卷，与原有行为保持一致。
      */
     @Override
-    public PageVO<QuestionnaireVO> listRegistered(PageQuery query) {
+    public PageVO<QuestionnaireVO> listRegistered(PageQuery query, Integer type) {
         Long userId = UserContext.getCurrentUserId();
         List<QuestionnaireResponse> responses = responseMapper.selectList(
                 new LambdaQueryWrapper<QuestionnaireResponse>()
@@ -766,9 +775,10 @@ public class QuestionnaireServiceImpl extends ServiceImpl<QuestionnaireMapper, Q
         if (questionnaireIds.isEmpty()) {
             return PageVO.of(new ArrayList<>(), 0L, query.getPage(), query.getSize());
         }
-        // 只展示报名问卷（type=1），活动反馈问卷不计入「我报名的」
+        // 仅保留指定类型的问卷：默认报名问卷，传 2 时展示已填写的反馈问卷
+        int queryType = type == null ? 1 : type;
         Map<Long, Questionnaire> map = listByIds(questionnaireIds).stream()
-                .filter(q -> Objects.equals(q.getType(), 1))
+                .filter(q -> Objects.equals(q.getType(), queryType))
                 .collect(Collectors.toMap(Questionnaire::getId, q -> q));
         List<Questionnaire> ordered = questionnaireIds.stream()
                 .map(map::get).filter(Objects::nonNull).toList();

@@ -49,6 +49,14 @@ public interface TaskService extends IService<TaskAssignment> {
     List<TaskAssignment> listByActivity(Long activityId);
 
     /**
+     * 推导任务的展示状态：未完成且已过截止时间的任务视为已逾期（3）。
+     *
+     * 数据库没有独立的逾期状态，未完成的过期任务仍保存为待开始/进行中，
+     * 「我的任务」与活动详情都要经过这里换算，保证两处口径一致。
+     */
+    int resolveDisplayStatus(TaskAssignment task);
+
+    /**
      * 扫描并提醒即将到期的任务：未完成且距离截止不足 1 小时的任务，
      * 给负责人发送站内提醒（每条任务只提醒一次，由 deadline_reminded 标记去重）。
      *

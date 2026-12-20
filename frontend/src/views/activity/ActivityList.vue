@@ -5,15 +5,12 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { listMyActivities, createActivity, cancelActivity } from '@/api/activity'
 import { listUsers } from '@/api/user'
-import { useUserStore } from '@/stores'
 import ActivityTree from '@/components/ActivityTree.vue'
 import type { ActivityVO, ActivitySaveDTO, UserSimpleVO } from '@/types'
 import { ACTIVITY_TAGS, debounce, formatDate } from '@/utils'
 
 /** 路由实例：创建活动成功后跳转到活动详情页 */
 const router = useRouter()
-/** 用户状态仓库：用于读取当前登录用户，创建活动时排除自己 */
-const userStore = useUserStore()
 
 /** 列表分页状态：当前页数据、页码、每页条数与总记录数 */
 const list = ref<ActivityVO[]>([])
@@ -86,14 +83,13 @@ async function loadList() {
   }
 }
 
-/** 打开发起活动弹窗；首次打开时加载成员候选项并排除自己 */
+/** 打开发起活动弹窗；首次打开时加载成员候选项（包含发起人自己，便于把自己也纳入分工） */
 async function openDialog() {
   dialogVisible.value = true
-  // 成员选择器数据（排除自己），仅首次加载
+  // 成员选择器数据，仅首次加载；返回全部用户，发起人也能选择自己
   if (!userOptions.value.length) {
     try {
-      const users = await listUsers()
-      userOptions.value = users.filter((u) => String(u.id) !== String(userStore.userInfo?.id))
+      userOptions.value = await listUsers()
     } catch {
       // 错误提示已在拦截器统一弹出
     }
@@ -317,7 +313,7 @@ onMounted(loadList)
           filterable
           collapse-tags
           collapse-tags-tooltip
-          placeholder="选择参与分工的成员（AI 将在他们之间分配任务）"
+          placeholder="选择参与分工的成员（可包含自己，AI 将在他们之间分配任务）"
           style="width: 100%"
         >
           <el-option

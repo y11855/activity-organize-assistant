@@ -1,5 +1,6 @@
 package com.aiapp.activityassistant.config;
 
+import com.aiapp.activityassistant.common.mq.ActivityEventConsumer;
 import com.aiapp.activityassistant.common.mq.ActivityEventPublisher;
 import com.aiapp.activityassistant.common.mq.UserBehaviorPublisher;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -31,6 +32,17 @@ public class KafkaConfig {
     @Bean
     public NewTopic userBehaviorTopic() {
         return TopicBuilder.name(UserBehaviorPublisher.TOPIC)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
+
+    /**
+     * 活动事件死信主题：多次重试仍失败的消息转存到这里，便于排查并避免阻塞正常消费。
+     */
+    @Bean
+    public NewTopic activityEventsDlqTopic() {
+        return TopicBuilder.name(ActivityEventConsumer.DLQ_TOPIC)
                 .partitions(3)
                 .replicas(1)
                 .build();

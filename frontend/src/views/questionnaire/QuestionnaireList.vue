@@ -41,10 +41,10 @@ const TABS: { key: TabKey; label: string; empty: string }[] = [
   { key: 'mine', label: '我发布的', empty: '暂无问卷，请先在活动详情中生成报名问卷' }
 ]
 
-/** 各标签页对应的列表请求方法 */
+/** 各标签页对应的列表请求方法（「我报名的」额外支持按问卷类型筛选） */
 const LOADERS: Record<
   TabKey,
-  (params: { page: number; size: number }) => Promise<{ records: QuestionnaireVO[]; total: number }>
+  (params: { page: number; size: number; type?: number }) => Promise<{ records: QuestionnaireVO[]; total: number }>
 > = {
   all: listPublishedQuestionnaires,
   recommend: listRecommendedQuestionnaires,
@@ -59,6 +59,21 @@ const router = useRouter()
 const size = ref(20)
 /** 当前激活的标签页 */
 const activeTab = ref<TabKey>('all')
+/** 「我报名的」筛选类型：1报名问卷 2反馈问卷 */
+const registeredType = ref<1 | 2>(1)
+/** 「我发布的」筛选类型：1报名问卷 2反馈问卷 */
+const mineType = ref<1 | 2>(1)
+/** 当前标签页的类型筛选值：仅「我报名的」「我发布的」使用 */
+const activeTypeFilter = computed({
+  get: () => (activeTab.value === 'mine' ? mineType.value : registeredType.value),
+  set: (value: 1 | 2) => {
+    if (activeTab.value === 'mine') {
+      mineType.value = value
+    } else {
+      registeredType.value = value
+    }
+  }
+})
 
 /** 每个 tab 独立维护列表与分页，切换 tab 时不互相覆盖 */
 const tabStates = reactive<Record<TabKey, TabState>>({
@@ -72,13 +87,25 @@ const tabStates = reactive<Record<TabKey, TabState>>({
 /** 当前标签页的状态与配置 */
 const current = computed(() => tabStates[activeTab.value])
 const currentTab = computed(() => TABS.find((tab) => tab.key === activeTab.value) as (typeof TABS)[number])
+/** 空状态文案：「我报名的」「我发布的」按筛选类型区分报名与反馈 */
+const emptyText = computed(() => {
+  if (activeTab.value === 'registered') {
+    return registeredType.value === 2 ? '你还没有填写过反馈问卷' : '你还没有报名任何活动'
+  }
+  if (activeTab.value === 'mine') {
+    return mineType.value === 2 ? '暂无反馈问卷，活动结束后会自动生成' : '暂无问卷，请先在活动详情中生成报名问卷'
+  }
+  return currentTab.value.empty
+})
 
 /** 按标签页加载对应列表并同步总数，成功后标记已加载 */
 async function loadTab(key: TabKey) {
   const state = tabStates[key]
   state.loading = true
   try {
-    const res = await LOADERS[key]({ page: state.page, size: size.value })
+    // 「我报名的」「我发布的」按筛选类型查询，其余标签页不受影响
+    const type = key === 'registered' ? registeredType.value : key === 'mine' ? mineType.value : undefined
+    const res = await LOADERS[key]({ page: state.page, size: size.value, type })
     state.list = res.records
     state.total = res.total
     state.loaded = true
@@ -99,6 +126,17 @@ function onTabChange(value: string | number | boolean | undefined) {
 function onPageChange(page: number) {
   current.value.page = page
   loadTab(activeTab.value)
+}
+
+/** 切换当前标签页的问卷类型筛选：清空分页状态后按新类型重新加载 */
+function onTypeFilterChange() {
+  const key: TabKey = activeTab.value === 'mine' ? 'mine' : 'registered'
+  const state = tabStates[key]
+  state.list = []
+  state.page = 1
+  state.total = 0
+  state.loaded = false
+  loadTab(key)
 }
 
 // ===== 全文搜索：后端走 Elasticsearch 检索活动名称/介绍/地点/标签 =====
@@ -332,6 +370,16 @@ onMounted(() => {
       <span v-if="activeTab === 'recommend' && !searchMode" class="qn-toolbar__tip">
         「为你推荐」依据你的浏览时长与点赞行为实时计算
       </span>
+      <!-- 「我报名的」「我发布的」筛选：切换报名问卷与反馈问卷 -->
+      <el-select
+        v-if="(activeTab === 'registered' || activeTab === 'mine') && !searchMode"
+        v-model="activeTypeFilter"
+        class="qn-toolbar__filter"
+        @change="onTypeFilterChange"
+      >
+        <el-option :value="1" label="报名问卷" />
+        <el-option :value="2" label="反馈问卷" />
+      </el-select>
       <div class="qn-toolbar__search">
         <el-input
           v-model="keyword"
@@ -400,7 +448,7 @@ onMounted(() => {
 
     <template v-else>
       <!-- 标签页列表：空状态或问卷卡片网格 -->
-      <el-empty v-if="!current.list.length" :description="currentTab.empty" />
+      <el-empty v-if="!current.list.length" :description="emptyText" />
 
       <!-- 问卷卡片网格：封面、活动名称、状态与操作按钮 -->
       <div v-else class="qn-grid">
@@ -418,18 +466,22 @@ onMounted(() => {
               <span class="qn-card__name">{{ q.activityTitle || q.title }}</span>
               <el-tag :type="statusType[q.status]" size="small">{{ statusMap[q.status] }}</el-tag>
             </div>
-            <div class="qn-card__subtitle">报名问卷：{{ q.title }}</div>
+            <div class="qn-card__subtitle">{{ q.type === 2 ? '反馈问卷' : '报名问卷' }}：{{ q.title }}</div>
             <div class="qn-card__meta">
               <!-- 活动属性标签：参与者一眼识别活动类型 -->
               <el-tag v-if="q.activityTagName" size="small" effect="plain" class="qn-card__tag">
                 {{ q.activityTagName }}
               </el-tag>
-              <el-tag v-if="q.registered" size="small" type="success" class="qn-card__tag">已报名</el-tag>
-              <span>报名人数：{{ q.responseCount ?? 0 }} · {{ formatDate(q.createTime, 'YYYY-MM-DD') }}</span>
+              <el-tag v-if="q.registered" size="small" type="success" class="qn-card__tag">
+                {{ q.type === 2 ? '已反馈' : '已报名' }}
+              </el-tag>
+              <span>{{ q.type === 2 ? '反馈人数' : '报名人数' }}：{{ q.responseCount ?? 0 }} · {{ formatDate(q.createTime, 'YYYY-MM-DD') }}</span>
             </div>
             <div class="qn-card__actions">
               <!-- 通用操作：填写报名问卷与点赞 -->
-              <el-button link type="primary" @click="router.push(`/questionnaires/${q.id}/fill`)">填写</el-button>
+              <el-button link type="primary" @click="router.push(`/questionnaires/${q.id}/fill`)">
+                {{ q.type === 2 ? '填写反馈' : '填写' }}
+              </el-button>
               <el-button link :type="q.liked ? 'danger' : 'primary'" @click="toggleLike(q)">
                 {{ q.liked ? '已点赞' : '点赞' }} {{ q.likeCount ?? 0 }}
               </el-button>
@@ -517,6 +569,11 @@ onMounted(() => {
   &__tip {
     color: var(--app-color-muted);
     font-size: var(--app-font-caption);
+  }
+
+  /* 「我报名的」类型筛选：固定宽度，避免切换选项时工具栏抖动 */
+  &__filter {
+    width: 140px;
   }
 
   /* 搜索框固定在工具栏右侧，各标签页位置一致 */

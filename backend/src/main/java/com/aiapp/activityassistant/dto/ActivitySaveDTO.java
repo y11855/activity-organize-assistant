@@ -43,6 +43,6 @@ public class ActivitySaveDTO {
     @Schema(description = "预计参与人数")
     private Integer expectedCount;
 
-    @Schema(description = "参与成员 ID 列表（AI 分工在这些成员间进行）")
+    @Schema(description = "参与成员 ID 列表（AI 分工在这些成员间进行，可包含发起人自己）")
     private List<Long> memberIds;
 }

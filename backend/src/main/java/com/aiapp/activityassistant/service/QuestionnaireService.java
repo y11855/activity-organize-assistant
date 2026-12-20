@@ -52,8 +52,11 @@ public interface QuestionnaireService extends IService<Questionnaire> {
 
     /**
      * 分页查询当前用户所有活动下的问卷列表（含封面、报名数）。
+     *
+     * @param query 分页参数
+     * @param type 问卷类型：1报名问卷 2反馈问卷，为空按报名问卷处理
      */
-    PageVO<QuestionnaireVO> listMine(PageQuery query);
+    PageVO<QuestionnaireVO> listMine(PageQuery query, Integer type);
 
     /**
      * 分页查询全部已发布的报名问卷（所有登录用户均可查看与填写）。
@@ -81,9 +84,12 @@ public interface QuestionnaireService extends IService<Questionnaire> {
     PageVO<QuestionnaireVO> listLiked(PageQuery query);
 
     /**
-     * 分页查询当前用户已报名的问卷。
+     * 分页查询当前用户已填写过的问卷。
+     *
+     * @param query 分页参数
+     * @param type 问卷类型：1报名问卷 2反馈问卷，为空按报名问卷处理
      */
-    PageVO<QuestionnaireVO> listRegistered(PageQuery query);
+    PageVO<QuestionnaireVO> listRegistered(PageQuery query, Integer type);
 
     /**
      * 分页查询为当前用户推荐的活动问卷（依据 Flink 聚合的兴趣标签）。

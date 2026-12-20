@@ -6,21 +6,29 @@ import com.aiapp.activityassistant.common.result.ResultCode;
 import com.aiapp.activityassistant.config.MediaUrlSigner;
 import com.aiapp.activityassistant.dto.ChatMessageDTO;
 import com.aiapp.activityassistant.entity.Activity;
+import com.aiapp.activityassistant.entity.ChatMessage;
 import com.aiapp.activityassistant.entity.User;
+import com.aiapp.activityassistant.mapper.ChatMessageMapper;
 import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.MessageService;
 import com.aiapp.activityassistant.service.UserService;
 import com.aiapp.activityassistant.vo.ChatMessageVO;
 import com.aiapp.activityassistant.vo.FileUploadVO;
+import com.aiapp.activityassistant.ws.ChatOfflineQueue;
 import com.aiapp.activityassistant.ws.ChatWsTicketService;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.redis.core.ListOperations;
@@ -34,6 +42,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +55,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -81,14 +91,25 @@ class ChatServiceImplTest {
     @Mock
     private ChatWsTicketService chatWsTicketService;
     @Mock
+    private ChatOfflineQueue chatOfflineQueue;
+    @Mock
+    private ChatMessageMapper chatMessageMapper;
+    @Mock
     private ListOperations<String, String> listOperations;
 
     private ChatServiceImpl service;
 
+    @BeforeAll
+    static void initTableInfo() {
+        TableInfoHelper.initTableInfo(
+                new MapperBuilderAssistant(new MybatisConfiguration(), ""), ChatMessage.class);
+    }
+
     @BeforeEach
     void setUp() {
         service = new ChatServiceImpl(stringRedisTemplate, objectMapper, activityService,
-                userService, messageService, mediaUrlSigner, chatWsTicketService);
+                userService, messageService, mediaUrlSigner, chatWsTicketService, chatOfflineQueue,
+                chatMessageMapper);
         ReflectionTestUtils.setField(service, "uploadDir", tempDir.toString());
         UserContext.setCurrentUser(CURRENT_USER_ID, List.of("member"), List.of("chat:view"));
     }
@@ -148,11 +169,15 @@ class ChatServiceImplTest {
         assertNull(result.getMediaUrl());
         assertNotNull(result.getCreateTime());
         verify(listOperations).leftPush("activity:chat:history:10", "json");
+        verify(listOperations).leftPush("activity:chat:pending", "json");
         verify(listOperations).trim("activity:chat:history:10", 0, 199);
         verify(stringRedisTemplate).expire("activity:chat:history:10", Duration.ofDays(7));
+        verify(stringRedisTemplate).expire("activity:chat:pending", Duration.ofDays(7));
         verify(messageService).sendDiscussionNotice(2L, ACTIVITY_ID, "元旦晚会", "张三", "你好");
         verify(messageService).sendDiscussionNotice(3L, ACTIVITY_ID, "元旦晚会", "张三", "你好");
         verify(messageService, never()).sendDiscussionNotice(eq(1L), any(), any(), any(), any());
+        verify(chatOfflineQueue).enqueueOffline(eq(ACTIVITY_ID), eq(List.of(1L, 2L, 3L)),
+                eq(CURRENT_USER_ID), any(ChatMessageVO.class));
     }
 
     @Test
@@ -209,7 +234,6 @@ class ChatServiceImplTest {
     @DisplayName("历史写入失败不影响消息发送成功")
     void historyFailureDoesNotBreakSend() throws Exception {
         stubActivityAndUser();
-        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
         when(activityService.listMemberIds(ACTIVITY_ID)).thenReturn(List.of());
         when(objectMapper.writeValueAsString(any(ChatMessageVO.class)))
                 .thenThrow(new RuntimeException("redis down"));
@@ -221,6 +245,7 @@ class ChatServiceImplTest {
 
         assertEquals("hello", result.getContent());
         verify(messageService, never()).sendDiscussionNotice(any(), any(), any(), any(), any());
+        verify(listOperations, never()).leftPush(anyString(), anyString());
     }
 
     @Test
@@ -495,6 +520,118 @@ class ChatServiceImplTest {
         assertEquals(ResultCode.PARAM_ERROR.getCode(), exception.getCode());
     }
 
+    @Test
+    @DisplayName("Redis历史不足时从数据库补齐并按时间正序返回")
+    void listFallsBackToDatabase() {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.range("activity:chat:history:10", 0, 1)).thenReturn(null);
+        when(chatMessageMapper.selectList(any())).thenReturn(List.of(
+                persisted(2L, "第二条", LocalDateTime.of(2026, 12, 17, 10, 1)),
+                persisted(1L, "第一条", LocalDateTime.of(2026, 12, 17, 10, 0))));
+
+        List<ChatMessageVO> list = service.list(ACTIVITY_ID, 2);
+
+        assertEquals(2, list.size());
+        assertEquals(1L, list.get(0).getId());
+        assertEquals("第一条", list.get(0).getContent());
+        assertEquals(2L, list.get(1).getId());
+        assertEquals("第二条", list.get(1).getContent());
+    }
+
+    @Test
+    @DisplayName("缓存与数据库消息按ID去重且缓存内容优先")
+    void listMergesCacheAndDatabase() throws Exception {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.range("activity:chat:history:10", 0, 1)).thenReturn(List.of("row2"));
+        ChatMessageVO cached = message(2L, "缓存版本");
+        cached.setCreateTime(LocalDateTime.of(2026, 12, 17, 10, 1));
+        when(objectMapper.readValue("row2", ChatMessageVO.class)).thenReturn(cached);
+        when(chatMessageMapper.selectList(any())).thenReturn(List.of(
+                persisted(2L, "数据库版本", LocalDateTime.of(2026, 12, 17, 10, 1)),
+                persisted(1L, "第一条", LocalDateTime.of(2026, 12, 17, 10, 0))));
+
+        List<ChatMessageVO> list = service.list(ACTIVITY_ID, 2);
+
+        assertEquals(2, list.size());
+        assertEquals(1L, list.get(0).getId());
+        assertEquals("第一条", list.get(0).getContent());
+        assertEquals(2L, list.get(1).getId());
+        assertEquals("缓存版本", list.get(1).getContent());
+    }
+
+    @Test
+    @DisplayName("批量落库把缓冲消息转换为实体并一次性写入")
+    void flushPendingMessagesPersistsBatch() throws Exception {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.rightPop("activity:chat:pending")).thenReturn("a", "b", null);
+        ChatMessageVO first = message(1L, "第一条");
+        first.setActivityId(ACTIVITY_ID);
+        first.setSenderId(CURRENT_USER_ID);
+        first.setSenderName("张三");
+        first.setType("text");
+        first.setCreateTime(LocalDateTime.of(2026, 12, 17, 10, 0));
+        ChatMessageVO second = message(2L, "第二条");
+        second.setActivityId(ACTIVITY_ID);
+        second.setSenderId(CURRENT_USER_ID);
+        second.setSenderName("张三");
+        second.setType("image");
+        second.setMediaUrl("/uploads/p.png");
+        second.setCreateTime(LocalDateTime.of(2026, 12, 17, 10, 1));
+        when(objectMapper.readValue("a", ChatMessageVO.class)).thenReturn(first);
+        when(objectMapper.readValue("b", ChatMessageVO.class)).thenReturn(second);
+        when(chatMessageMapper.insertBatch(any())).thenReturn(2);
+
+        int saved = service.flushPendingMessages();
+
+        assertEquals(2, saved);
+        ArgumentCaptor<List<ChatMessage>> captor = ArgumentCaptor.forClass(List.class);
+        verify(chatMessageMapper).insertBatch(captor.capture());
+        List<ChatMessage> entities = captor.getValue();
+        assertEquals(2, entities.size());
+        assertEquals(1L, entities.get(0).getId());
+        assertEquals(ACTIVITY_ID, entities.get(0).getActivityId());
+        assertEquals("第一条", entities.get(0).getContent());
+        assertEquals(0, entities.get(0).getDeleted());
+        assertEquals(LocalDateTime.of(2026, 12, 17, 10, 0), entities.get(0).getUpdateTime());
+        assertEquals("/uploads/p.png", entities.get(1).getMediaUrl());
+    }
+
+    @Test
+    @DisplayName("批量落库跳过无法解析的脏数据")
+    void flushSkipsUnparseablePayload() throws Exception {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.rightPop("activity:chat:pending")).thenReturn("bad", (String) null);
+        when(objectMapper.readValue("bad", ChatMessageVO.class)).thenThrow(new RuntimeException("bad json"));
+
+        assertEquals(0, service.flushPendingMessages());
+        verify(chatMessageMapper, never()).insertBatch(any());
+    }
+
+    @Test
+    @DisplayName("批量落库失败时按原顺序回滚缓冲队列")
+    void flushRequeuesWhenInsertFails() throws Exception {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.rightPop("activity:chat:pending")).thenReturn("a", "b", null);
+        when(objectMapper.readValue("a", ChatMessageVO.class)).thenReturn(message(1L, "第一条"));
+        when(objectMapper.readValue("b", ChatMessageVO.class)).thenReturn(message(2L, "第二条"));
+        when(chatMessageMapper.insertBatch(any())).thenThrow(new RuntimeException("db down"));
+
+        assertEquals(0, service.flushPendingMessages());
+        InOrder order = inOrder(listOperations);
+        order.verify(listOperations).rightPush("activity:chat:pending", "b");
+        order.verify(listOperations).rightPush("activity:chat:pending", "a");
+    }
+
+    @Test
+    @DisplayName("缓冲为空时不访问数据库")
+    void flushDoesNothingWhenBufferEmpty() {
+        when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
+        when(listOperations.rightPop("activity:chat:pending")).thenReturn(null);
+
+        assertEquals(0, service.flushPendingMessages());
+        verifyNoInteractions(chatMessageMapper);
+    }
+
     private void stubActivityAndUser() {
         User user = new User();
         user.setId(CURRENT_USER_ID);
@@ -504,6 +641,18 @@ class ChatServiceImplTest {
         activity.setId(ACTIVITY_ID);
         activity.setTitle("元旦晚会");
         when(activityService.getById(ACTIVITY_ID)).thenReturn(activity);
+    }
+
+    private ChatMessage persisted(Long id, String content, LocalDateTime createTime) {
+        ChatMessage message = new ChatMessage();
+        message.setId(id);
+        message.setActivityId(ACTIVITY_ID);
+        message.setSenderId(2L);
+        message.setSenderName("李四");
+        message.setType("text");
+        message.setContent(content);
+        message.setCreateTime(createTime);
+        return message;
     }
 
     private ChatMessageVO message(Long id, String content) {
