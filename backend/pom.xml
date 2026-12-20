@@ -125,6 +125,11 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-web</artifactId>
         </dependency>
+        <!-- AOP：Service 层方法耗时监控切面 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-aop</artifactId>
+        </dependency>
         <!-- 外部 Tomcat 提供容器：scope=provided 使其不打进 war 的 WEB-INF/lib（直接声明优先于传递依赖） -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

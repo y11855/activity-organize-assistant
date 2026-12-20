@@ -32,8 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -182,13 +182,9 @@ class LogServiceImplTest {
     }
 
     @Test
-    @DisplayName("异步写日志失败不会影响主流程")
-    void saveAsyncSwallowsExceptions() {
-        SysLog log = new SysLog();
-        doThrow(new RuntimeException("db down")).when(sysLogMapper).insert(any(SysLog.class));
-
-        service.saveAsync(log);
-
-        verify(sysLogMapper).insert(log);
+    @DisplayName("批量写入空列表直接返回 0，不访问数据库")
+    void saveAllSkipsEmptyList() {
+        assertEquals(0, service.saveAll(List.of()));
+        verifyNoInteractions(sysLogMapper);
     }
 }

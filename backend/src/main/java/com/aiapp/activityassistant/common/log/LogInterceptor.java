@@ -3,13 +3,14 @@ package com.aiapp.activityassistant.common.log;
 import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.config.CachedBodyFilter;
 import com.aiapp.activityassistant.entity.SysLog;
-import com.aiapp.activityassistant.service.LogService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -25,7 +26,8 @@ import java.util.regex.Pattern;
  * 日志采集拦截器：记录每次接口调用的用户、路径、参数、响应、耗时与结果。
  *
  * 注册在 Shiro 过滤器之后、业务方法之前，因此能直接读取 {@link UserContext}。
- * 采集在请求完成时进行，写库走异步线程，任何异常都不会影响主流程。
+ * 采集在请求完成时进行，只把日志写入文件，入库由 {@link SysLogFileSyncTask} 定时消费，
+ * 任何异常都不会影响主流程。
  *
  * 日志类型归类（每次请求只落一条，避免重复统计）：
  * 登录接口 → login；失败请求 → exception；后台管理 → audit；
@@ -119,7 +121,9 @@ public class LogInterceptor implements HandlerInterceptor {
             Map.entry(Pattern.compile("^/admin/users/.*$"), "用户管理"),
             Map.entry(Pattern.compile("^/admin/roles/.*$"), "角色权限"));
 
-    private final LogService logService;
+    /** 操作日志专用 logger：由 logback-spring.xml 装配，先落文件再由 Appender 写库 */
+    private static final Logger SYS_LOG = LoggerFactory.getLogger("SYS_LOG");
+
     private final ObjectMapper objectMapper;
 
     /**
@@ -156,14 +160,28 @@ public class LogInterceptor implements HandlerInterceptor {
                 return;
             }
             SysLog sysLog = buildLog(request, response, handler, path, ex);
-            logService.saveAsync(sysLog);
+            // 只负责落盘：写入 sys-log.log，由 SysLogFileSyncTask 定时消费入库
+            String payload = toJson(sysLog);
+            if (payload != null) {
+                SYS_LOG.info(payload);
+            }
         } catch (Exception e) {
             // 旁路逻辑：采集失败只告警，不影响已完成的业务响应；带上异常对象以保留堆栈
             log.warn("采集系统日志失败", e);
         }
     }
 
-    /** 组装日志实体 */
+    /** 序列化为 JSON，供 Logback Appender 还原成实体；失败返回 null，不影响主流程 */
+    private String toJson(SysLog sysLog) {
+        try {
+            return objectMapper.writeValueAsString(sysLog);
+        } catch (Exception e) {
+            log.warn("序列化系统日志失败", e);
+            return null;
+        }
+    }
+
+    /** 组装(将信息装入对象)日志实体 */
     private SysLog buildLog(HttpServletRequest request, HttpServletResponse response,
             Object handler, String path, Exception ex) {
         String method = request.getMethod();

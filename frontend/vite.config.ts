@@ -7,6 +7,25 @@ import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
 import { fileURLToPath, URL } from 'node:url'
+import { existsSync, readdirSync } from 'node:fs'
+
+/**
+ * 枚举 Element Plus 全部组件样式入口（element-plus/es/components/xxx/style/css）。
+ *
+ * 这些入口由 unplugin-vue-components 在编译期按页面动态注入，Vite 启动时的依赖扫描看不到它们。
+ * 于是每打开一个用到新组件的页面，Vite 才发现一个新依赖，重新预构建并强制整页刷新，
+ * 表现就是「点菜单卡很久、偶尔跳转失败」。这里在启动时一次性全部预构建，杜绝运行期重载。
+ */
+function collectElementPlusStyleEntries(): string[] {
+  const dir = fileURLToPath(new URL('./node_modules/element-plus/es/components', import.meta.url))
+  // 依赖尚未安装时（如首次 clone 后还没 npm install）返回空数组，不让配置加载失败
+  if (!existsSync(dir)) {
+    return []
+  }
+  return readdirSync(dir)
+    .filter((name) => existsSync(`${dir}/${name}/style/css.mjs`))
+    .map((name) => `element-plus/es/components/${name}/style/css`)
+}
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
@@ -47,6 +66,11 @@ export default defineConfig(({ mode }) => {
           ws: true
         }
       }
+    },
+    // 依赖预构建：把 Element Plus 全部组件样式入口在启动时一次性打包，
+    // 避免运行期逐个发现新依赖触发重新预构建 + 整页刷新。
+    optimizeDeps: {
+      include: ['element-plus/es', ...collectElementPlusStyleEntries()]
     },
     build: {
       outDir: 'dist',

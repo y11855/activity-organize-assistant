@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Logback 配置：Spring Boot 自动加载 classpath 下的 logback-spring.xml。
+
+  共三个输出目的地：
+    1. CONSOLE        控制台，开发时看
+    2. FILE           运行日志文件（框架输出、异常堆栈、SQL），排错用
+    3. SYS_LOG_FILE
+                      操作日志专用通道：只负责落盘，每行一条 JSON；
+                      入库由 SysLogFileSyncTask 定时读取该文件完成，
+                      采集与落库因此完全解耦，数据库故障不会影响业务接口。
+
+  操作日志挂在独立 logger（name="SYS_LOG"）上并关闭 additivity，
+  因此不会混入根 logger 的输出，也不会把 Spring、MyBatis 的日志写进数据库。
+-->
+<configuration>
+
+    <property name="LOG_DIR" value="logs"/>
+    <property name="CONSOLE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
+    <property name="FILE_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
+
+    <!-- 控制台 -->
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${CONSOLE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 运行日志文件：按天 + 50MB 滚动，保留 30 天 -->
+    <appender name="FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/activity-assistant.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/activity-assistant.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>2GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>${FILE_PATTERN}</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 操作日志文件：一行一条 JSON，便于采集与人工核对 -->
+    <appender name="SYS_LOG_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${LOG_DIR}/sys-log.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${LOG_DIR}/sys-log.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>50MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>2GB</totalSizeCap>
+        </rollingPolicy>
+        <encoder>
+            <pattern>%msg%n</pattern>
+            <charset>UTF-8</charset>
+        </encoder>
+    </appender>
+
+    <!-- 操作日志入库不在这里配置：由 SysLogFileSyncTask 读取 sys-log.log 后批量写入 -->
+
+    <!--
+      操作日志专用 logger：只有 LoggerFactory.getLogger("SYS_LOG") 打的日志会走到这里。
+      additivity="false" 表示不再向根 logger 传递，避免重复输出。
+      这里只负责落盘，入库由后台任务读取该文件完成。
+    -->
+    <logger name="SYS_LOG" level="INFO" additivity="false">
+        <appender-ref ref="SYS_LOG_FILE"/>
+    </logger>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+        <appender-ref ref="FILE"/>
+    </root>
+
+</configuration>

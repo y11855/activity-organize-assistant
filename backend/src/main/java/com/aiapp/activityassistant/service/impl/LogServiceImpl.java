@@ -18,7 +18,6 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -39,23 +38,23 @@ public class LogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> implements
     private static final int MAX_BEHAVIOR_DAYS = 90;
     /** 相关推荐使用的统计窗口（天） */
     private static final int RECOMMEND_DAYS = 30;
+    /** 批量写入时每个批次的最大条数 */
+    private static final int BATCH_SIZE = 500;
 
     private final ActivityMapper activityMapper;
 
     /**
-     * 异步写入日志，异常在方法内吞掉。
+     * 批量写入日志，单条失败不影响同批其他记录。
      *
-     * 由日志切面调用，必须保证主流程不被写日志的失败影响。
+     * 由日志文件同步任务调用，异常由其上层统一捕获并等待下一轮重试。
      */
     @Override
-    @Async
-    public void saveAsync(SysLog sysLog) {
-        try {
-            save(sysLog);
-        } catch (Exception e) {
-            // 旁路逻辑：写日志失败只告警，绝不影响业务主流程
-            log.warn("写入系统日志失败: {}", e.getMessage());
+    public int saveAll(List<SysLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            return 0;
         }
+        saveBatch(logs, BATCH_SIZE);
+        return logs.size();
     }
 
     /**

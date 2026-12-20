@@ -52,6 +52,7 @@ public class LogResponseAdvice implements ResponseBodyAdvice<Object> {
         if (request instanceof ServletServerHttpRequest servletRequest) {
             HttpServletRequest httpRequest = servletRequest.getServletRequest();
             try {
+                //暂存响应
                 httpRequest.setAttribute(RESPONSE_BODY_ATTRIBUTE,
                         LogTextUtils.truncate(objectMapper.writeValueAsString(body)));
             } catch (Exception ignored) {

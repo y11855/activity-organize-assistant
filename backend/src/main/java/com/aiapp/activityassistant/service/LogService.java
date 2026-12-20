@@ -53,10 +53,12 @@ public interface LogService {
     void clear();
 
     /**
-     * 异步写入一条日志。
+     * 批量写入日志。
      *
-     * 日志采集属于旁路逻辑，必须在独立线程执行并吞掉异常，
-     * 不能因为写日志失败影响正常接口响应。
+     * 由日志文件同步任务调用，一次提交多条，降低数据库往返次数。
+     *
+     * @param logs 待写入的日志列表
+     * @return 实际写入条数
      */
-    void saveAsync(SysLog sysLog);
+    int saveAll(List<SysLog> logs);
 }

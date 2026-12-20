@@ -1,53 +1,61 @@
 package com.aiapp.activityassistant.common.log;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.aiapp.activityassistant.common.context.UserContext;
 import com.aiapp.activityassistant.config.CachedBodyFilter;
 import com.aiapp.activityassistant.entity.SysLog;
-import com.aiapp.activityassistant.service.LogService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.LoggerFactory;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.times;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * 单元测试：日志采集拦截器的路径过滤、日志类型与用户信息补充。
  */
-@ExtendWith(MockitoExtension.class)
 class LogInterceptorTest {
 
-    @Mock
-    private LogService logService;
+    /** 操作日志专用 logger，与 logback-spring.xml 中的配置同名 */
+    private static final String SYS_LOG_NAME = "SYS_LOG";
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private LogInterceptor interceptor;
+    private ListAppender<ILoggingEvent> appender;
+    private Logger sysLogger;
 
     @BeforeEach
     void setUp() {
-        interceptor = new LogInterceptor(logService, new ObjectMapper());
+        sysLogger = (Logger) LoggerFactory.getLogger(SYS_LOG_NAME);
+        appender = new ListAppender<>();
+        appender.start();
+        sysLogger.addAppender(appender);
+        interceptor = new LogInterceptor(objectMapper);
         UserContext.clear();
     }
 
     @AfterEach
     void tearDown() {
+        sysLogger.detachAppender(appender);
+        appender.stop();
         UserContext.clear();
     }
 
@@ -104,7 +112,7 @@ class LogInterceptorTest {
         MockHttpServletRequest chatRequest = request("POST", "/api/activities/1/chat/2");
         interceptor.afterCompletion(chatRequest, response, new Object(), null);
 
-        verifyNoInteractions(logService);
+        assertTrue(appender.list.isEmpty(), "静态资源与聊天接口不应产生日志");
     }
 
     @Test
@@ -184,7 +192,7 @@ class LogInterceptorTest {
 
         MockHttpServletRequest optionsRequest = request("OPTIONS", "/api/tasks");
         interceptor.afterCompletion(optionsRequest, response(200), new Object(), null);
-        verify(logService, times(1)).saveAsync(any(SysLog.class));
+        assertEquals(1, appender.list.size(), "OPTIONS 预检不应额外产生日志");
     }
 
     @Test
@@ -258,15 +266,17 @@ class LogInterceptorTest {
     }
 
     @Test
-    @DisplayName("日志采集发生异常时只告警，不影响业务请求")
-    void logServiceFailureIsSwallowed() {
+    @DisplayName("日志序列化失败时只告警，不影响业务请求")
+    void serializationFailureIsSwallowed() throws Exception {
+        ObjectMapper broken = mock(ObjectMapper.class);
+        when(broken.writeValueAsString(any())).thenThrow(new RuntimeException("serialize failed"));
+        LogInterceptor brokenInterceptor = new LogInterceptor(broken);
         MockHttpServletRequest request = request("GET", "/api/tasks");
-        doThrow(new RuntimeException("database down")).when(logService).saveAsync(any(SysLog.class));
+        MockHttpServletResponse response = response(200);
 
-        interceptor.preHandle(request, response(200), new Object());
-        interceptor.afterCompletion(request, response(200), new Object(), null);
+        brokenInterceptor.preHandle(request, response, new Object());
 
-        verify(logService).saveAsync(any(SysLog.class));
+        assertDoesNotThrow(() -> brokenInterceptor.afterCompletion(request, response, new Object(), null));
     }
 
     @Test
@@ -418,9 +428,14 @@ class LogInterceptorTest {
         return response;
     }
 
+    /** 从 SYS_LOG 输出的 JSON 还原日志实体，验证的是实际写文件的那份内容 */
     private SysLog captureLog() {
-        ArgumentCaptor<SysLog> captor = ArgumentCaptor.forClass(SysLog.class);
-        verify(logService).saveAsync(captor.capture());
-        return captor.getValue();
+        assertFalse(appender.list.isEmpty(), "未产生操作日志");
+        String json = appender.list.get(appender.list.size() - 1).getFormattedMessage();
+        try {
+            return objectMapper.readValue(json, SysLog.class);
+        } catch (Exception e) {
+            throw new IllegalStateException("日志内容无法解析", e);
+        }
     }
 }
