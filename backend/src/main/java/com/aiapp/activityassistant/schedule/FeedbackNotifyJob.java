@@ -11,69 +11,69 @@ import com.aiapp.activityassistant.service.ActivityService;
 import com.aiapp.activityassistant.service.MessageService;
 import com.aiapp.activityassistant.service.QuestionnaireService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.stream.Collectors;
 
 /**
- * 定时任务（Spring Scheduling）：活动结束反馈通知调度器
+ * 定时任务：活动结束反馈通知。
+ *
  * 每分钟扫描已到结束时间且未通知的「进行中」活动：
- * - 确保反馈问卷存在
- * - 给所有报名参与者发站内消息引导填写反馈
- * - 标记已通知并把活动置为「已完成」
+ * - 确保反馈问卷存在；
+ * - 给所有报名参与者发站内消息引导填写反馈；
+ * - 标记已通知并把活动置为「已完成」。
  */
 @Slf4j
 @Component
-@RequiredArgsConstructor
-public class FeedbackNotifyScheduler {
-
-    private static final String LOCK_KEY = "lock:scheduler:feedback-notify";
-    private static final Duration LOCK_TTL = Duration.ofSeconds(50);
+public class FeedbackNotifyJob extends AbstractLockedJob {
 
     private final ActivityService activityService;
     private final QuestionnaireService questionnaireService;
     private final QuestionnaireMapper questionnaireMapper;
     private final QuestionnaireResponseMapper responseMapper;
     private final MessageService messageService;
-    private final RedisService redisService;
+
+    public FeedbackNotifyJob(ActivityService activityService,
+                             QuestionnaireService questionnaireService,
+                             QuestionnaireMapper questionnaireMapper,
+                             QuestionnaireResponseMapper responseMapper,
+                             MessageService messageService,
+                             RedisService redisService) {
+        super(redisService);
+        this.activityService = activityService;
+        this.questionnaireService = questionnaireService;
+        this.questionnaireMapper = questionnaireMapper;
+        this.responseMapper = responseMapper;
+        this.messageService = messageService;
+    }
+
+    @Override
+    protected String lockKey() {
+        return "lock:scheduler:feedback-notify";
+    }
 
     /**
      * 扫描已到结束时间且未通知的进行中活动，逐个触发反馈通知。
-     *
-     * 以「状态为进行中 + 结束时间已过 + 未通知标记」作为扫描范围；单个活动处理失败
-     * 只记录日志并继续下一个，不影响整轮扫描；抢锁失败说明其他实例正在处理，本轮直接返回。
+     * 单个活动处理失败只记录日志并继续下一个，不影响整轮扫描。
      */
-    @Scheduled(cron = "0 * * * * ?")
-    public void scanAndNotify() {
-        boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);
-        if (!locked) {
-            return;
-        }
-        try {
-            LocalDateTime now = LocalDateTime.now();
-            List<Activity> dueActivities = activityService.list(
-                    new LambdaQueryWrapper<Activity>()
-                            .eq(Activity::getStatus, 2)
-                            .lt(Activity::getEndTime, now)
-                            .and(w -> w.isNull(Activity::getFeedbackNotified)
-                                    .or().eq(Activity::getFeedbackNotified, 0)));
-            for (Activity activity : dueActivities) {
-                try {
-                    notifyFeedback(activity);
-                } catch (Exception e) {
-                    log.error("[结束通知] 活动 {} 处理失败", activity.getId(), e);
-                }
+    @Override
+    protected void doExecute() {
+        LocalDateTime now = LocalDateTime.now();
+        List<Activity> dueActivities = activityService.list(
+                new LambdaQueryWrapper<Activity>()
+                        .eq(Activity::getStatus, 2)
+                        .lt(Activity::getEndTime, now)
+                        .and(w -> w.isNull(Activity::getFeedbackNotified)
+                                .or().eq(Activity::getFeedbackNotified, 0)));
+        for (Activity activity : dueActivities) {
+            try {
+                notifyFeedback(activity);
+            } catch (Exception e) {
+                log.error("[结束通知] 活动 {} 处理失败", activity.getId(), e);
             }
-        } catch (Exception e) {
-            log.error("[结束通知] 扫描异常", e);
-        } finally {
-            redisService.delete(LOCK_KEY);
         }
     }
 
