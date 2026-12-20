@@ -51,22 +51,26 @@ public class KafkaLagMonitor {
     @Scheduled(fixedDelay = 60000)
     public void checkLag() {
         try {
+            //消费组已提交位点
             Map<TopicPartition, OffsetAndMetadata> committed = adminClient
                     .listConsumerGroupOffsets(GROUP_ID)
                     .partitionsToOffsetAndMetadata()
                     .get(5, TimeUnit.SECONDS);
-
+            //最新位点
             Map<TopicPartition, OffsetSpec> request = new HashMap<>();
             committed.keySet().forEach(topicPartition -> request.put(topicPartition, OffsetSpec.latest()));
             Map<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> latest = adminClient
                     .listOffsets(request).all().get(5, TimeUnit.SECONDS);
-
+            //lag = 最新位点 - 已提交位点，取最大值（避免负数）
+            //lag 表示消费能力不足，需要扩容或排查
+            //lag 超过阈值时，告警
             long lag = 0;
             for (Map.Entry<TopicPartition, ListOffsetsResult.ListOffsetsResultInfo> entry : latest.entrySet()) {
                 OffsetAndMetadata offset = committed.get(entry.getKey());
                 if (offset == null) {
                     continue;
                 }
+                //计算当前分区的 lag
                 lag += Math.max(0, entry.getValue().offset() - offset.offset());
             }
             if (lag > LAG_THRESHOLD) {
@@ -77,7 +81,7 @@ public class KafkaLagMonitor {
             log.debug("[事件] 消费积压统计失败：{}", e.getMessage());
         }
     }
-
+    //关闭 AdminClient 连接 Kafka 元数据，释放资源
     @PreDestroy
     void close() {
         if (adminClient != null) {

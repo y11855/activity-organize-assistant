@@ -6,7 +6,7 @@
 # Copy start.local.ps1.example to start.local.ps1 and fill in your own values.
 
 # 1. Use JDK 17 (avoids stale JAVA_HOME cached in terminal)
-$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-17.0.20.101-hotspot"
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 # 2. Make sure Maven is callable - some terminals (e.g. fresh admin PowerShell) lack it on PATH
