@@ -134,15 +134,18 @@ public class QuestionnaireController {
     /**
      * 分页查询当前用户作为发起人的问卷。
      *
-     * 覆盖本人所有活动下的问卷，包含草稿态，用于「我的问卷」管理列表。
+     * 覆盖本人所有活动下的问卷，包含草稿态，用于「我发布的」管理列表；
+     * type 区分展示报名问卷还是反馈问卷，不传时按报名问卷处理。
      *
      * @param query 分页参数
+     * @param type 问卷类型：1报名问卷 2反馈问卷，为空按报名问卷处理
      * @return 问卷分页结果
      */
-    @Operation(summary = "分页获取我的问卷列表（当前用户所有活动下）")
+    @Operation(summary = "分页获取我的问卷列表（可按类型筛选）")
     @GetMapping("/mine")
-    public Result<PageVO<QuestionnaireVO>> listMine(PageQuery query) {
-        return Result.success(questionnaireService.listMine(query));
+    public Result<PageVO<QuestionnaireVO>> listMine(PageQuery query,
+            @RequestParam(required = false) Integer type) {
+        return Result.success(questionnaireService.listMine(query, type));
     }
 
     /**
@@ -160,17 +163,20 @@ public class QuestionnaireController {
     }
 
     /**
-     * 分页查询当前用户已报名的问卷。
+     * 分页查询当前用户已填写过的问卷。
      *
-     * 以答卷记录为依据反查活动，用于「我的报名」列表。
+     * 以答卷记录为依据反查问卷，用于「我的报名」列表；type 区分展示报名问卷还是反馈问卷，
+     * 不传时按报名问卷处理，保持原有行为。
      *
      * @param query 分页参数
+     * @param type 问卷类型：1报名问卷 2反馈问卷，为空按报名问卷处理
      * @return 问卷分页结果
      */
-    @Operation(summary = "分页获取当前用户已报名的问卷")
+    @Operation(summary = "分页获取当前用户已填写过的问卷（可按类型筛选）")
     @GetMapping("/registered")
-    public Result<PageVO<QuestionnaireVO>> listRegistered(PageQuery query) {
-        return Result.success(questionnaireService.listRegistered(query));
+    public Result<PageVO<QuestionnaireVO>> listRegistered(PageQuery query,
+            @RequestParam(required = false) Integer type) {
+        return Result.success(questionnaireService.listRegistered(query, type));
     }
 
     /**

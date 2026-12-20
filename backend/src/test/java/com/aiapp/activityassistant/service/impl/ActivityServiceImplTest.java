@@ -519,7 +519,11 @@ class ActivityServiceImplTest {
         com.aiapp.activityassistant.entity.User third = new com.aiapp.activityassistant.entity.User();
         third.setId(3L);
         third.setUsername("wangwu");
+        User creator = new User();
+        creator.setId(CURRENT_USER_ID);
+        creator.setNickname("发起人");
         when(userService.listByIds(any())).thenReturn(List.of(second, third));
+        when(userService.getById(CURRENT_USER_ID)).thenReturn(creator);
         Material material = new Material();
         material.setId(1L);
         material.setName("横幅");
@@ -533,6 +537,8 @@ class ActivityServiceImplTest {
 
         assertEquals("元旦晚会", vo.getTitle());
         assertEquals("运动", vo.getTagName());
+        assertEquals("发起人", vo.getCreatorName());
+        assertEquals(List.of(1L, 2L, 3L), vo.getMemberIds());
         assertEquals(List.of("张三", "wangwu"), vo.getMemberNames());
         assertEquals(1, vo.getMaterials().size());
         assertEquals(1, vo.getTasks().size());

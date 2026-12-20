@@ -472,6 +472,14 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         // 1. 先查 Redis 缓存
         Object cached = redisService.get(DETAIL_CACHE_KEY + id);
         if (cached instanceof ActivityVO vo) {
+            // 旧缓存可能缺少创建人昵称与成员 ID，缺失时按库补齐后再返回
+            if (vo.getCreatorName() == null || vo.getMemberIds() == null) {
+                Activity activity = getById(id);
+                if (activity != null) {
+                    vo.setCreatorName(resolveUserName(activity.getCreatorId()));
+                    vo.setMemberIds(mergeMemberIds(activity));
+                }
+            }
             return vo;
         }
 
@@ -483,6 +491,8 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         ActivityVO vo = new ActivityVO();
         BeanUtils.copyProperties(activity, vo);
         vo.setTagName(ActivityTag.labelOf(activity.getTag()));
+        vo.setCreatorName(resolveUserName(activity.getCreatorId()));
+        vo.setMemberIds(mergeMemberIds(activity));
         vo.setMemberNames(resolveMemberNames(activity.getMemberIds()));
 
         // 物料清单
@@ -726,9 +736,13 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     @Override
     public List<Long> listMemberIds(Long activityId) {
         Activity activity = getById(activityId);
-        if (activity == null) {
-            return new ArrayList<>();
-        }
+        return activity == null ? new ArrayList<>() : mergeMemberIds(activity);
+    }
+
+    /**
+     * 汇总创建人与勾选成员，按 ID 去重并保持顺序。
+     */
+    private List<Long> mergeMemberIds(Activity activity) {
         // 创建人天然参与，再合并创建时勾选的成员，使用 LinkedHashSet 去重并保持顺序
         Set<Long> memberIds = new LinkedHashSet<>();
         if (activity.getCreatorId() != null) {
@@ -749,6 +763,20 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
         return userService.listByIds(ids).stream()
                 .map(u -> u.getNickname() == null ? u.getUsername() : u.getNickname())
                 .collect(Collectors.toList());
+    }
+
+    /**
+     * 按用户 ID 查询昵称，用于详情页展示创建人；用户不存在时返回 null。
+     */
+    private String resolveUserName(Long userId) {
+        if (userId == null) {
+            return null;
+        }
+        User user = userService.getById(userId);
+        if (user == null) {
+            return null;
+        }
+        return user.getNickname() == null ? user.getUsername() : user.getNickname();
     }
 
     /**

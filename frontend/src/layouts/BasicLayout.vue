@@ -103,7 +103,7 @@ const menuGroups = computed(() => {
   return groups
 })
 
-/** 拉取当前用户信息并覆盖本地缓存，同时决定是否弹出绑定邮箱提醒 */
+/** 拉取当前用户信息并覆盖本地缓存 */
 async function refreshCurrentUser() {
   try {
     const me = await getCurrentUser()
@@ -116,10 +116,6 @@ async function refreshCurrentUser() {
       roleNames: me.roleNames ?? [],
       permissions: me.permissions ?? []
     })
-    // 未绑定邮箱时每次进入系统都提醒一次，可点「稍后再说」跳过
-    if (!me.email) {
-      openBindDialog()
-    }
   } catch {
     // 静默失败：权限以本地缓存为准，接口侧仍会兜底校验
   }
@@ -387,9 +383,9 @@ onUnmounted(() => {
     </div>
   </el-drawer>
 
-  <!-- 绑定邮箱弹窗：未绑定邮箱时自动弹出，可选择稍后再说 -->
+  <!-- 绑定邮箱弹窗：从右上角头像菜单主动打开，登录后不再自动询问 -->
   <el-dialog v-model="bindVisible" title="绑定邮箱" width="440px">
-    <p class="bind__tip">绑定邮箱后，下次可直接用邮箱验证码登录。也可以点「稍后再说」跳过。</p>
+    <p class="bind__tip">绑定邮箱后，下次可直接用邮箱验证码登录。</p>
     <el-form :model="bindForm" label-width="72px" @keyup.enter="onSubmitBind">
       <el-form-item label="邮箱">
         <el-input v-model="bindForm.email" placeholder="请输入要绑定的邮箱" />
@@ -404,7 +400,7 @@ onUnmounted(() => {
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="bindVisible = false">稍后再说</el-button>
+      <el-button @click="bindVisible = false">取消</el-button>
       <el-button type="primary" :loading="bindLoading" @click="onSubmitBind">绑定</el-button>
     </template>
   </el-dialog>

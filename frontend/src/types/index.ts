@@ -94,6 +94,8 @@ export interface TaskVO {
 export interface ActivityVO {
   id: string
   creatorId?: string
+  /** 创建人昵称 */
+  creatorName?: string
   creatorid: string
   title: string
   description?: string
@@ -113,6 +115,8 @@ export interface ActivityVO {
   tagName?: string
   /** 参与成员昵称列表 */
   memberNames?: string[]
+  /** 参与成员 ID 列表（含创建人） */
+  memberIds?: string[]
   /** 活动状态码（进行中/已结束/已取消等，由后端定义） */
   status: number
   /** AI 草稿流程状态码 */

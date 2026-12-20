@@ -32,6 +32,7 @@ public class ChatMessagePersistScheduler {
      *
      * 单轮异常只记录日志，不影响下一轮调度；任务结束主动释放锁，避免空等过期。
      */
+    // 每 5 秒执行一次
     @Scheduled(fixedDelay = 5000)
     public void persistPendingMessages() {
         boolean locked = redisService.setIfAbsent(LOCK_KEY, "scheduler", LOCK_TTL);

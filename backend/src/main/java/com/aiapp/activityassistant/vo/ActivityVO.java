@@ -19,6 +19,9 @@ public class ActivityVO {
     @Schema(description = "创建人 ID")
     private Long creatorId;
 
+    @Schema(description = "创建人昵称")
+    private String creatorName;
+
     @Schema(description = "标题")
     private String title;
 
@@ -48,6 +51,9 @@ public class ActivityVO {
 
     @Schema(description = "参与成员昵称列表")
     private List<String> memberNames;
+
+    @Schema(description = "参与成员 ID 列表（含创建人）")
+    private List<Long> memberIds;
 
     @Schema(description = "状态")
     private Integer status;

@@ -23,8 +23,8 @@ export function listQuestionnaires(activityId: string) {
   return request<QuestionnaireVO[]>({ url: `/questionnaires?activityId=${activityId}`, method: 'GET' })
 }
 
-/** 分页获取我的问卷列表（含封面、报名数） */
-export function listMyQuestionnaires(params: PageQuery = {}) {
+/** 分页获取我的问卷列表（含封面、报名数），type: 1报名问卷 2反馈问卷 */
+export function listMyQuestionnaires(params: PageQuery & { type?: number } = {}) {
   return request<PageVO<QuestionnaireVO>>({ url: '/questionnaires/mine', method: 'GET', params })
 }
 
@@ -33,8 +33,8 @@ export function listPublishedQuestionnaires(params: PageQuery = {}) {
   return request<PageVO<QuestionnaireVO>>({ url: '/questionnaires/published', method: 'GET', params })
 }
 
-/** 分页获取我报名的问卷 */
-export function listRegisteredQuestionnaires(params: PageQuery = {}) {
+/** 分页获取我填写过的问卷，type: 1报名问卷 2反馈问卷 */
+export function listRegisteredQuestionnaires(params: PageQuery & { type?: number } = {}) {
   return request<PageVO<QuestionnaireVO>>({ url: '/questionnaires/registered', method: 'GET', params })
 }
 

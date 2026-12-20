@@ -48,9 +48,9 @@ class QuestionnaireControllerTest {
         ResponseSubmitDTO submit = new ResponseSubmitDTO();
         PageVO<QuestionnaireVO> page = PageVO.of(List.of(), 0L, 1L, 10L);
         when(questionnaireService.generate(10L)).thenReturn(5L);
-        when(questionnaireService.listMine(query)).thenReturn(page);
+        when(questionnaireService.listMine(query, 1)).thenReturn(page);
         when(questionnaireService.listPublished(query)).thenReturn(page);
-        when(questionnaireService.listRegistered(query)).thenReturn(page);
+        when(questionnaireService.listRegistered(query, 1)).thenReturn(page);
         when(questionnaireService.listLiked(query)).thenReturn(page);
         when(questionnaireService.listRecommended(query)).thenReturn(page);
         QuestionnaireVO detail = new QuestionnaireVO();
@@ -61,9 +61,9 @@ class QuestionnaireControllerTest {
         controller.publish(1L);
         controller.close(1L);
         controller.update(1L, save);
-        controller.listMine(query);
+        controller.listMine(query, 1);
         controller.listPublished(query);
-        controller.listRegistered(query);
+        controller.listRegistered(query, 1);
         controller.listLiked(query);
         controller.listRecommended(query);
         controller.like(1L);

@@ -79,8 +79,16 @@ const options = ref<GenerateOptions>({
   reminders: true,
   introduction: true
 })
-/** 成员账号（用于修改任务负责人） */
-const userOptions = ref<UserSimpleVO[]>([])
+/** 全部启用用户（用于映射草稿负责人） */
+const allUsers = ref<UserSimpleVO[]>([])
+/** 可选人员：仅活动创建者与参与成员，用于任务负责人与提醒对象 */
+const userOptions = computed(() => {
+  const memberIds = detail.value?.memberIds
+  // 旧数据可能没有成员 ID，此时不过滤，避免下拉选项为空
+  if (!memberIds?.length) return allUsers.value
+  const allowed = new Set(memberIds.map(String))
+  return allUsers.value.filter((u) => allowed.has(String(u.id)))
+})
 
 /** 配置表勾选项 ↔ options 的映射 */
 const checkedOptions = computed<string[]>({
@@ -203,9 +211,9 @@ function normalizeDraftAssignees() {
 
 /** 加载成员账号列表，已加载过则直接复用 */
 async function loadUsers() {
-  if (userOptions.value.length) return
+  if (allUsers.value.length) return
   try {
-    userOptions.value = await listUsers()
+    allUsers.value = await listUsers()
   } catch {
     // 错误提示已在拦截器统一弹出
   }
@@ -883,8 +891,9 @@ async function loadAll() {
         style="margin-bottom: 16px"
       />
 
-      <!-- 活动基本信息：描述、地点、时间与参与成员 -->
+      <!-- 活动基本信息：创建者、描述、地点、时间与参与成员 -->
       <el-descriptions :column="2" border>
+        <el-descriptions-item label="创建者">{{ detail.creatorName || '-' }}</el-descriptions-item>
         <el-descriptions-item label="描述">{{ detail.description }}</el-descriptions-item>
         <el-descriptions-item label="地点">{{ detail.location }}</el-descriptions-item>
         <el-descriptions-item label="开始时间">{{ detail.startTime ? formatDate(detail.startTime) : '-' }}</el-descriptions-item>

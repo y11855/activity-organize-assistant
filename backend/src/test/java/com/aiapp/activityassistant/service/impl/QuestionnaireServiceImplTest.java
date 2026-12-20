@@ -507,7 +507,7 @@ class QuestionnaireServiceImplTest {
         response.setStatus(1);
         when(responseMapper.selectList(any())).thenReturn(List.of(response), List.of(response));
 
-        PageVO<QuestionnaireVO> result = service.listMine(new PageQuery());
+        PageVO<QuestionnaireVO> result = service.listMine(new PageQuery(), 1);
 
         assertEquals(1L, result.getTotal().longValue());
         QuestionnaireVO vo = result.getRecords().get(0);
@@ -517,6 +517,27 @@ class QuestionnaireServiceImplTest {
         assertEquals(1, vo.getLikeCount());
         assertTrue(vo.getLiked());
         assertTrue(vo.getRegistered());
+    }
+
+    @Test
+    @DisplayName("我发布的问卷按类型筛选反馈问卷")
+    void listMineFiltersByType() {
+        Activity activity = new Activity();
+        activity.setId(10L);
+        activity.setCreatorId(CURRENT_USER_ID);
+        when(activityService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
+                .thenReturn(List.of(activity));
+        Page<Questionnaire> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(questionnaireMapper.selectPage(any(Page.class), any())).thenReturn(page);
+
+        service.listMine(new PageQuery(), 2);
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper> captor =
+                ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(questionnaireMapper).selectPage(any(Page.class), captor.capture());
+        assertTrue(captor.getValue().getSqlSegment().contains("type"));
     }
 
     @Test
@@ -594,10 +615,32 @@ class QuestionnaireServiceImplTest {
         when(activityService.listByIds(any())).thenReturn(List.of());
         when(likeMapper.selectList(any())).thenReturn(List.of());
 
-        PageVO<QuestionnaireVO> result = service.listRegistered(new PageQuery());
+        PageVO<QuestionnaireVO> result = service.listRegistered(new PageQuery(), 1);
 
         assertEquals(1L, result.getTotal().longValue());
         assertEquals(1L, result.getRecords().get(0).getId().longValue());
+        assertTrue(result.getRecords().get(0).getRegistered());
+    }
+
+    @Test
+    @DisplayName("筛选反馈问卷时返回已填写的反馈问卷")
+    void listRegisteredReturnsFeedbackQuestionnaires() {
+        QuestionnaireResponse response = new QuestionnaireResponse();
+        response.setQuestionnaireId(2L);
+        response.setRespondentId(CURRENT_USER_ID);
+        response.setStatus(1);
+        when(responseMapper.selectList(any())).thenReturn(List.of(response));
+        Questionnaire feedback = questionnaire(2L, 10L, 1);
+        feedback.setType(2);
+        when(questionnaireMapper.selectBatchIds(any())).thenReturn(List.of(feedback));
+        when(activityService.listByIds(any())).thenReturn(List.of());
+        when(likeMapper.selectList(any())).thenReturn(List.of());
+
+        PageVO<QuestionnaireVO> result = service.listRegistered(new PageQuery(), 2);
+
+        assertEquals(1L, result.getTotal().longValue());
+        assertEquals(2L, result.getRecords().get(0).getId().longValue());
+        assertEquals(2, result.getRecords().get(0).getType());
         assertTrue(result.getRecords().get(0).getRegistered());
     }
 
