@@ -45,6 +45,8 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
 
     /** 心跳应答帧：字段与聊天消息区分开，前端据此只刷新时间戳、不渲染气泡 */
     private static final String PONG_FRAME = "{\"type\":\"pong\"}";
+    /** 就绪帧：客户端收到后才认为连接真实可用，用于识别 HTTP 200 伪装升级的假连接 */
+    private static final String READY_FRAME = "{\"type\":\"ready\"}";
 
     private final ObjectMapper objectMapper;
     private final StringRedisTemplate stringRedisTemplate;
@@ -67,6 +69,12 @@ public class ChatSocketHandler extends TextWebSocketHandler implements MessageLi
         Set<WebSocketSession> sessions = rooms.computeIfAbsent(activityId, k -> new CopyOnWriteArraySet<>());
         sessions.add(session);
         chatOfflineQueue.markOnline(activityId, userId);
+        // 先发就绪帧：代理返回 HTTP 200 伪装升级时客户端收不到该帧，会主动断开重连
+        try {
+            send(session, READY_FRAME);
+        } catch (IOException e) {
+            log.warn("[聊天] 就绪帧发送失败 activityId={}, userId={}", activityId, userId, e);
+        }
         deliverOffline(session, activityId, userId);
         log.info("[聊天] 连接建立 activityId={}, userId={}, 本机在线 {} 人",
                 activityId, userId, sessions.size());

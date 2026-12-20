@@ -21,6 +21,14 @@ const stale = ref(false)
 const isFullscreen = ref(false)
 // 刷新进行中标记：上一次请求没回来时跳过本轮轮询，防止响应乱序覆盖新数据
 let refreshing = false
+// 当前请求的开始时间与最近一次成功刷新时间，供看门狗判断请求是否卡死
+let refreshingSince = 0
+let lastSuccessAt = 0
+// 请求超过 45 秒未返回视为假连接；连续 90 秒没有成功刷新则标记断流
+const REQUEST_STALE_AFTER = 45000
+const STALE_AFTER = 90000
+// 看门狗定时器：轮询请求卡住时主动释放并标记断流，避免页面静默定格
+let watchdogTimer: number | undefined
 // 大屏根节点引用，全屏投屏时对整个大屏做全屏，而不是整页
 const dashboardRef = ref<HTMLDivElement>()
 // ECharts 容器引用，需在组件挂载后才有真实 DOM
@@ -202,17 +210,36 @@ async function load() {
     return
   }
   refreshing = true
+  refreshingSince = Date.now()
   try {
     data.value = await getDashboardOverview()
     renderCharts()
     lastUpdated.value = new Date()
+    lastSuccessAt = Date.now()
     stale.value = false
   } catch {
     // 断流只做状态标记，错误提示由请求拦截器统一弹出一次
     stale.value = true
   } finally {
     refreshing = false
+    refreshingSince = 0
     loading.value = false
+  }
+}
+
+/**
+ * 看门狗：定时检查请求是否卡死（假连接）或长时间没有成功刷新。
+ * 一旦超时，释放轮询锁并标记断流，让下一轮轮询重新发起请求，页面不会静默定格。
+ */
+function checkFreshness() {
+  const now = Date.now()
+  if (refreshing && now - refreshingSince > REQUEST_STALE_AFTER) {
+    refreshing = false
+    refreshingSince = 0
+    stale.value = true
+  }
+  if (lastSuccessAt && now - lastSuccessAt > STALE_AFTER) {
+    stale.value = true
   }
 }
 
@@ -245,9 +272,12 @@ onMounted(async () => {
   trendChart = echarts.init(trendChartRef.value!)
   updateClock()
   clockTimer = window.setInterval(updateClock, 1000)
+  lastSuccessAt = Date.now()
   await load()
   // 大屏自动刷新：MQ 事件会主动失效后端缓存，这里 30 秒拉取一次兜底
   pollTimer = window.setInterval(load, 30000)
+  // 看门狗：每 5 秒检查一次，及时识别卡死的请求与断流
+  watchdogTimer = window.setInterval(checkFreshness, 5000)
   window.addEventListener('resize', scheduleResize)
   document.addEventListener('fullscreenchange', syncFullscreen)
   if (typeof ResizeObserver !== 'undefined') {
@@ -261,6 +291,7 @@ onMounted(async () => {
 onUnmounted(() => {
   window.clearInterval(pollTimer)
   window.clearInterval(clockTimer)
+  window.clearInterval(watchdogTimer)
   window.clearTimeout(resizeTimer)
   window.removeEventListener('resize', scheduleResize)
   document.removeEventListener('fullscreenchange', syncFullscreen)

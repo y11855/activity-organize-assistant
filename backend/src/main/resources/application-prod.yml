@@ -54,17 +54,25 @@ spring:
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
-      acks: 1
-      retries: 2
+      # acks=all + 幂等生产者：ISR 全部确认且 Broker 侧去重，保证事件不丢不重
+      acks: all
+      retries: 10
       properties:
+        enable.idempotence: true
+        max.in.flight.requests.per.connection: 5
+        delivery.timeout.ms: 15000
         max.block.ms: 1000
     consumer:
       group-id: activity-assistant-dashboard
       auto-offset-reset: latest
+      max-poll-records: 50
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
-      ack-mode: record
+      # 手动提交位点：处理成功才 ack，失败重试与死信由消费者控制
+      ack-mode: manual_immediate
+      # 与主题 3 分区对齐，提升消费能力，单分区内仍按 key 顺序消费
+      concurrency: 3
       missing-topics-fatal: false
     admin:
       fail-fast: false

@@ -78,8 +78,10 @@ class ChatSocketHandlerTest {
         when(redisMessage.getBody()).thenReturn("{\"content\":\"hi\"}".getBytes(StandardCharsets.UTF_8));
         handler.onMessage(redisMessage, null);
 
-        verify(secondSession).sendMessage(any(TextMessage.class));
-        verify(firstSession, never()).sendMessage(any(TextMessage.class));
+        verify(secondSession).sendMessage(new TextMessage("{\"type\":\"ready\"}"));
+        verify(secondSession).sendMessage(new TextMessage("{\"content\":\"hi\"}"));
+        verify(firstSession).sendMessage(new TextMessage("{\"type\":\"ready\"}"));
+        verify(firstSession, never()).sendMessage(new TextMessage("{\"content\":\"hi\"}"));
     }
 
     @Test
@@ -122,6 +124,19 @@ class ChatSocketHandlerTest {
 
         verify(chatOfflineQueue).markOnline(10L, 2L);
         verify(secondSession).sendMessage(new TextMessage("{\"content\":\"离线消息\"}"));
+    }
+
+    @Test
+    @DisplayName("连接建立后发送就绪帧，供客户端识别假连接")
+    void sendsReadyFrameOnConnect() throws Exception {
+        Map<String, Object> attributes = new HashMap<>();
+        attributes.put(ChatSocketHandler.ATTR_ACTIVITY_ID, 10L);
+        attributes.put(ChatSocketHandler.ATTR_USER_ID, 2L);
+        when(secondSession.getAttributes()).thenReturn(attributes);
+
+        handler.afterConnectionEstablished(secondSession);
+
+        verify(secondSession).sendMessage(new TextMessage("{\"type\":\"ready\"}"));
     }
 
     @Test

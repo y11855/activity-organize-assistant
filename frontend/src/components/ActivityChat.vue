@@ -25,12 +25,15 @@ const listRef = ref<HTMLDivElement>()
 // 隐藏的图片选择框，由「图片」按钮触发
 const imageInput = ref<HTMLInputElement>()
 
-// WebSocket 实例与两个定时器：retryTimer 负责断线重连，heartbeatTimer 负责心跳
+// WebSocket 实例与三个定时器：retryTimer 负责断线重连，heartbeatTimer 负责心跳，readyTimer 负责就绪超时
 let socket: WebSocket | null = null
 let retryTimer: number | undefined
 let heartbeatTimer: number | undefined
+let readyTimer: number | undefined
 // 最近一次收到 pong 的时间戳，用来判断连接是否真的还活着
 let lastPongAt = 0
+// 就绪帧超时：网关返回 HTTP 200 伪装升级时收不到 ready，8 秒后主动断开重连
+const READY_TIMEOUT = 8000
 // 指数退避：重连间隔从 1 秒开始逐次翻倍，最多 30 秒，连接成功后重置
 let retryDelay = 1000
 const MAX_RETRY_DELAY = 30000
@@ -100,26 +103,34 @@ function connect() {
         return
       }
       const protocol = location.protocol === 'https:' ? 'wss' : 'ws'
-      socket = new WebSocket(
+      const ws = new WebSocket(
         `${protocol}://${location.host}/api/ws/chat?ticket=${encodeURIComponent(ticket)}`
       )
-      socket.onopen = () => {
-        connected.value = true
-        // 连上说明服务可用，退避间隔回到最短，下次断线仍从 1 秒开始
-        retryDelay = 1000
-        lastPongAt = Date.now()
-        startHeartbeat()
-        // 首次连接的历史已由挂载时加载，只有重连才需要再补一次
-        if (hasOpened) {
-          loadHistory()
-        }
-        hasOpened = true
+      socket = ws
+      ws.onopen = () => {
+        // 连接刚建立还不算可用：限时等待服务端 ready 帧，识别代理返回 HTTP 200 的假连接
+        window.clearTimeout(readyTimer)
+        readyTimer = window.setTimeout(() => ws.close(), READY_TIMEOUT)
       }
-      socket.onmessage = (event) => {
+      ws.onmessage = (event) => {
         let payload: ChatMessageVO | { type: string }
         try {
           payload = JSON.parse(event.data)
         } catch {
+          return
+        }
+        if (payload.type === 'ready') {
+          // 收到就绪帧才认为连接可用：重置退避、启动心跳并按需补拉历史
+          window.clearTimeout(readyTimer)
+          connected.value = true
+          retryDelay = 1000
+          lastPongAt = Date.now()
+          startHeartbeat()
+          // 首次连接的历史已由挂载时加载，只有重连才需要再补一次
+          if (hasOpened) {
+            loadHistory()
+          }
+          hasOpened = true
           return
         }
         // 心跳应答只刷新时间戳，不渲染成聊天气泡
@@ -129,9 +140,19 @@ function connect() {
         }
         append(payload as ChatMessageVO)
       }
-      socket.onclose = () => {
+      ws.onerror = () => {
+        // 握手失败或被网关伪装成普通 HTTP 响应时触发，关闭后由 onclose 统一重连
+        ws.close()
+      }
+      ws.onclose = () => {
+        // 只处理当前连接的关闭，避免旧连接影响新连接的状态
+        if (socket !== ws) {
+          return
+        }
+        window.clearTimeout(readyTimer)
         connected.value = false
         stopHeartbeat()
+        socket = null
         scheduleReconnect()
       }
     })
@@ -395,6 +416,7 @@ onMounted(() => {
 onUnmounted(() => {
   closed = true
   window.clearTimeout(retryTimer)
+  window.clearTimeout(readyTimer)
   stopHeartbeat()
   socket?.close()
   if (recorder && recorder.state !== 'inactive') {

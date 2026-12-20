@@ -72,4 +72,18 @@ class ActivityEventPublisherTest {
         verify(dashboardService).recordEvent(1L, ActivityEventType.ACTIVITY_PUBLISHED.getDescription(),
                 "发布活动内容");
     }
+
+    @Test
+    @DisplayName("异步投递失败时同样降级刷新本地大屏")
+    void fallsBackToDashboardOnAsyncFailure() throws Exception {
+        when(objectMapper.writeValueAsString(any())).thenReturn("{\"type\":\"创建活动\"}");
+        when(kafkaTemplate.send(eq(ActivityEventPublisher.TOPIC), eq("1"),
+                eq("{\"type\":\"创建活动\"}")))
+                .thenReturn(CompletableFuture.failedFuture(new RuntimeException("send failed")));
+
+        publisher.publish(ActivityEventType.ACTIVITY_CREATED, 1L, 10L, "创建活动内容");
+
+        verify(dashboardService).recordEvent(1L, ActivityEventType.ACTIVITY_CREATED.getDescription(),
+                "创建活动内容");
+    }
 }

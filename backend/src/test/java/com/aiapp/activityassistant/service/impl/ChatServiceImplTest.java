@@ -377,7 +377,7 @@ class ChatServiceImplTest {
     @DisplayName("批量落库跳过无法解析的脏数据")
     void flushSkipsUnparseablePayload() throws Exception {
         when(stringRedisTemplate.opsForList()).thenReturn(listOperations);
-        when(listOperations.rightPop("activity:chat:pending")).thenReturn("bad", null);
+        when(listOperations.rightPop("activity:chat:pending")).thenReturn("bad", (String) null);
         when(objectMapper.readValue("bad", ChatMessageVO.class)).thenThrow(new RuntimeException("bad json"));
 
         assertEquals(0, service.flushPendingMessages());
