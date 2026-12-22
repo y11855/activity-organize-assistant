@@ -36,7 +36,10 @@ services:
     image: hub.rat.dev/library/redis:7-alpine
     container_name: aa-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # 过期策略：应用侧写入全部带 TTL，Redis 侧再限制内存上限并启用淘汰。
+    # 用 volatile-lru 而不是 allkeys-lru：只淘汰"设了过期时间"的 key，
+    # 这样日志同步位点这类有意永久保存的 key 不会被内存压力挤掉。
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "512mb", "--maxmemory-policy", "volatile-lru"]
     volumes:
       - aa-redis-data:/data
     healthcheck:
