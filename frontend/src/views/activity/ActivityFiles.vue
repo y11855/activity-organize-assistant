@@ -229,6 +229,16 @@ async function runChunkTask(task: UploadTask, uploadId?: string) {
         }
       }
     })
+    // 秒传命中：服务端已有内容相同的文件，不新增记录也不占新空间，任务直接完成
+    if (!fileVO) {
+      task.percent = 100
+      task.status = 'done'
+      task.chunkText = ''
+      task.tip = '秒传完成：已有相同文件'
+      ElMessage.success(`${task.name} 秒传成功，未重复占用空间`)
+      await loadFiles()
+      return
+    }
     task.percent = 100
     task.status = 'done'
     task.chunkText = ''

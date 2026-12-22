@@ -20,4 +20,10 @@ public class ChunkInitVO {
 
     @Schema(description = "总分片数")
     private Integer totalChunks;
+
+    @Schema(description = "是否命中秒传：true 时客户端无需上传任何分片")
+    private Boolean instant;
+
+    @Schema(description = "秒传命中的已有文件记录 ID；未命中为空")
+    private Long fileId;
 }

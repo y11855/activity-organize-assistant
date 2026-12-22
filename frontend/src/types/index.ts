@@ -572,6 +572,10 @@ export interface ChunkInitVO {
   chunkSize: number
   /** 分片总数 */
   totalChunks: number
+  /** 是否命中秒传：true 时无需上传任何分片 */
+  instant?: boolean
+  /** 秒传命中的已有文件记录 ID */
+  fileId?: string | null
 }
 
 /** 分片上传进度（断点续传查询结果） */

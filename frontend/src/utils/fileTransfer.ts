@@ -8,6 +8,8 @@ import type { ActivityFileVO, ChunkInitVO, ChunkStatusVO } from '@/types'
 export const CHUNK_THRESHOLD = 5 * 1024 * 1024
 /** 单个分片失败后的重试次数 */
 const MAX_CHUNK_ATTEMPTS = 3
+/** 秒传指纹的计算上限：只对不超过该大小的文件算整文件 SHA-256，超大文件跳过秒传 */
+const INSTANT_HASH_LIMIT = 64 * 1024 * 1024
 
 /** 用户主动暂停（不是失败），页面据此把任务标为「已暂停」 */
 export class UploadPausedError extends Error {
@@ -47,6 +49,8 @@ export interface ChunkUploadOptions {
   corruptIndex?: number
   /** 会话初始化回调，页面据此记录 uploadId 以便续传 */
   onInit?: (info: ChunkInitVO) => void
+  /** 秒传命中回调：服务端已有相同文件，页面据此直接标记完成 */
+  onInstant?: (info: ChunkInitVO) => void
   /** 进度回调，串行上传时逐片刷新 */
   onProgress?: (progress: ChunkProgress) => void
   /** 某个分片失败（success=false）或重传成功（success=true） */
@@ -59,7 +63,10 @@ export interface ChunkUploadOptions {
  * 分片上传：init → 查询已传分片 → 逐片上传（服务端 SHA-256 校验）→ 合并。
  * 单文件内串行上传，便于展示「第 N / M 片」进度；批量上传的并发由页面队列控制。
  */
-export async function uploadChunked(file: File, options: ChunkUploadOptions): Promise<ActivityFileVO> {
+export async function uploadChunked(
+  file: File,
+  options: ChunkUploadOptions
+): Promise<ActivityFileVO | null> {
   let init: ChunkInitVO
   let status: ChunkStatusVO
   if (options.uploadId) {
@@ -75,8 +82,14 @@ export async function uploadChunked(file: File, options: ChunkUploadOptions): Pr
       activityId: options.activityId,
       fileName: options.name || file.name,
       fileSize: file.size,
-      description: options.description
+      description: options.description,
+      fileSha256: await fileDigest(file)
     })
+    // 秒传命中：同一活动下已有内容相同的文件，一个分片都不用传
+    if (init.instant) {
+      options.onInstant?.(init)
+      return null
+    }
     init = { ...init, chunkSize: Number(init.chunkSize) }
     status = await getChunkStatus(init.uploadId)
   }
@@ -145,6 +158,17 @@ export async function uploadChunked(file: File, options: ChunkUploadOptions): Pr
 }
 
 // 计算第 index 片的字节数：最后一片可能不足 chunkSize
+/**
+ * 秒传指纹：整文件 SHA-256，供服务端判断"这个文件是不是已经传过"。
+ * 一次性读入内存，因此只对中小文件计算；超过上限返回 undefined，退化为普通分片上传。
+ */
+async function fileDigest(file: File): Promise<string | undefined> {
+  if (file.size > INSTANT_HASH_LIMIT) {
+    return undefined
+  }
+  return sha256Hex(await file.arrayBuffer())
+}
+
 function chunkLength(file: File, init: ChunkInitVO, index: number) {
   return Math.min(init.chunkSize, file.size - index * init.chunkSize)
 }

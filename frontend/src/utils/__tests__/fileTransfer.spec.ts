@@ -65,6 +65,8 @@ function makeFile(bytes: number[], name = 'demo.bin'): File {
   return {
     size: data.length,
     name,
+    // 秒传需要整文件指纹，这里同样提供 arrayBuffer 读取能力
+    arrayBuffer: () => Promise.resolve(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)),
     slice(start: number, end: number) {
       const part = data.slice(start, end)
       return {
@@ -160,6 +162,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+describe('uploadChunked 秒传', () => {
+  it('命中秒传时不上传任何分片，直接回调并返回 null', async () => {
+    const file = makeFile([1, 2, 3, 4, 5])
+    const onInstant = vi.fn()
+    mockInit.mockResolvedValue(
+      makeInit({ uploadId: '', chunkSize: 0, totalChunks: 0, instant: true, fileId: 'file-1' })
+    )
+
+    const result = await uploadChunked(file, makeOptions({ onInstant }))
+
+    expect(result).toBeNull()
+    expect(onInstant).toHaveBeenCalledWith(expect.objectContaining({ instant: true, fileId: 'file-1' }))
+    expect(mockStatus).not.toHaveBeenCalled()
+    expect(mockUpload).not.toHaveBeenCalled()
+    expect(mockMerge).not.toHaveBeenCalled()
+  })
+})
+
 describe('sha256Hex', () => {
   it('计算分片摘要并输出小写十六进制', async () => {
     const data = Uint8Array.from([1, 2, 3])
@@ -207,7 +227,9 @@ describe('uploadChunked', () => {
       activityId: '100',
       fileName: '自定义.bin',
       fileSize: 5,
-      description: '说明'
+      description: '说明',
+      // 整文件指纹由 SHA-256 计算，测试里 digest 被打桩成 abcd
+      fileSha256: 'abcd'
     })
     expect(mockStatus).toHaveBeenCalledWith('upload-1')
     expect(onInit).toHaveBeenCalledWith({ uploadId: 'upload-1', chunkSize: 3, totalChunks: 2 })

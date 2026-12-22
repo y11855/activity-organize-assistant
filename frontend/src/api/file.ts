@@ -68,6 +68,8 @@ export function initChunkUpload(payload: {
   fileName: string
   fileSize: number
   description?: string
+  /** 整文件 SHA-256：提供时服务端先做秒传判定 */
+  fileSha256?: string
 }) {
   return service.post<unknown, ChunkInitVO>('/files/chunks', payload)
 }

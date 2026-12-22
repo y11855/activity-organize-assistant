@@ -170,6 +170,16 @@ public class FileServiceImpl implements FileService {
                     "文件超过 " + readableSize(maxFileSize) + "，无法上传");
         }
 
+        // 秒传：客户端带着整文件指纹而来时，先看同一活动下是否已有相同内容，命中就不再建会话
+        String fileSha256 = normalizeSha256(dto.getFileSha256());
+        if (fileSha256 != null) {
+            ActivityFile reused = findSameFile(dto.getActivityId(), dto.getFileSize(), fileSha256);
+            if (reused != null) {
+                log.info("[分片上传] 命中秒传 {}，复用文件 {}", fileSha256, reused.getId());
+                return new ChunkInitVO(null, chunkSize, 0, true, reused.getId());
+            }
+        }
+
         long size = chunkSize;
         int totalChunks = (int) ((dto.getFileSize() + size - 1) / size);
         String uploadId = IdUtil.fastSimpleUUID();
@@ -184,13 +194,17 @@ public class FileServiceImpl implements FileService {
                     .set("fileSize", dto.getFileSize())
                     .set("chunkSize", size)
                     .set("totalChunks", totalChunks);
+            // 记下客户端声明的整文件指纹，合并后据此校验拼接结果
+            if (fileSha256 != null) {
+                meta.set("sha256", fileSha256);
+            }
             writeMeta(uploadId, meta);
         } catch (IOException e) {
             log.error("[分片上传] 初始化失败", e);
             throw new BusinessException(ResultCode.SERVER_ERROR, "初始化上传失败");
         }
         log.info("[分片上传] 创建会话 {}，共 {} 片，每片 {} 字节", uploadId, totalChunks, size);
-        return new ChunkInitVO(uploadId, size, totalChunks);
+        return new ChunkInitVO(uploadId, size, totalChunks, false, null);
     }
 
     /**
@@ -322,7 +336,19 @@ public class FileServiceImpl implements FileService {
         record.setDescription(trimDescription(meta.getStr("description")));
         record.setExt(ext);
         record.setSize(meta.getLong("fileSize"));
-        record.setSha256(HexFormat.of().formatHex(digest.digest()));
+        // 初始化时声明过整文件指纹：合并结果必须一致，否则说明分片被篡改或传输损坏
+        String actualSha256 = HexFormat.of().formatHex(digest.digest());
+        String declaredSha256 = meta.getStr("sha256");
+        if (declaredSha256 != null && !declaredSha256.equalsIgnoreCase(actualSha256)) {
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException e) {
+                log.warn("[分片上传] 校验失败后的文件清理失败 {}", target, e);
+            }
+            throw new BusinessException(ResultCode.PARAM_ERROR,
+                    "文件校验失败：合并结果与上传前声明的指纹不一致，请重新上传");
+        }
+        record.setSha256(actualSha256);
         record.setStoragePath(relativeOf(target).toString());
         fileMapper.insert(record);
         notifyMembers(record);
@@ -484,6 +510,35 @@ public class FileServiceImpl implements FileService {
     }
 
     /* ===================== 存储与元数据 ===================== */
+
+    /* ===================== 秒传与去重 ===================== */
+
+    /**
+     * 校验并规范化客户端上报的整文件指纹：格式不合法视为未提供，不阻断上传。
+     */
+    private String normalizeSha256(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String normalized = value.trim().toLowerCase();
+        boolean hex = normalized.chars().allMatch(c -> Character.digit(c, 16) >= 0);
+        return hex && normalized.length() == 64 ? normalized : null;
+    }
+
+    /**
+     * 秒传判定：在同一活动范围内按“内容指纹 + 大小”查已有记录。
+     *
+     * 限定 activityId 而不是全局查，是因为初始化接口已经做过活动访问权限校验，
+     * 这样秒传命中一定发生在用户本来就能看到该文件的范围内，不会造成越权引用。
+     */
+    private ActivityFile findSameFile(Long activityId, Long size, String sha256) {
+        return fileMapper.selectOne(new LambdaQueryWrapper<ActivityFile>()
+                .eq(ActivityFile::getActivityId, activityId)
+                .eq(ActivityFile::getSize, size)
+                .eq(ActivityFile::getSha256, sha256)
+                .orderByAsc(ActivityFile::getId)
+                .last("limit 1"));
+    }
 
     private record StoredFile(String relativePath, long size, String sha256) {
     }
