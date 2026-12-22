@@ -51,13 +51,9 @@ mybatis-plus:
       logic-delete-value: 1
       logic-not-delete-value: 0
 
-# 上传文件存储目录
-# 本地开发默认 uploads/（相对启动目录）；部署到外部 Tomcat 时用环境变量 UPLOAD_DIR 指定绝对路径，
-# 两个 Tomcat 实例必须指向同一个目录，否则 A 实例上传的图片 B 实例读不到
+
 app:
-  # JWT 签名密钥在 application-dev/prod.yml 中配置；生产必须通过 JWT_SECRET 提供共享密钥
   jwt:
-    # JWT 绝对有效期（小时），默认 7 天；Redis 会话另有 24 小时空闲过期
     expiration-hours: ${JWT_EXPIRATION_HOURS:168}
   upload-dir: ${UPLOAD_DIR:uploads}
   # 分片大小（字节）：大文件按此切分，默认 2MB
@@ -66,16 +62,13 @@ app:
   direct-max-size: 5242880
   # 分片上传允许的最大文件（字节），默认 1GB
   max-file-size: 1073741824
-  # 上传文件访问签名：静态映射不鉴权，地址带 HMAC 签名与过期时间，防止地址外泄后被长期盗链
-  # 生产必须用环境变量 APP_MEDIA_SIGN_SECRET 覆盖默认值，多实例部署时各节点必须一致
+  
   media:
     sign-secret: ${APP_MEDIA_SIGN_SECRET:dev-only-media-sign-secret}
     # 签名有效期（秒），默认 30 天
     sign-ttl-seconds: 2592000
-  # CORS 允许来源：逗号分隔，只填实际使用的前端地址，禁止使用 *
   cors:
     allowed-origins: ${APP_CORS_ORIGINS:http://localhost:5173,http://127.0.0.1:5173}
-  # 是否信任反向代理的 X-Forwarded-For：仅当服务部署在受信代理之后才可置为 true
   trust-proxy: ${APP_TRUST_PROXY:false}
 
 # 业务配置
@@ -96,16 +89,11 @@ activity-assistant:
       base-url: http://localhost:11434
       model: qwen2.5:7b
   tool:
-    # 工具调用失败重试次数
     retry-count: 3
-    # 重试间隔（毫秒）
     retry-interval: 1000
   reminder:
-    # 默认提前提醒时间（分钟）
     default-advance-minutes: 30
 
-# Swagger（Knife4j）：默认关闭，仅开发环境通过 application-dev.yml 打开，
-# 避免生产环境暴露全部接口、参数结构与权限注解
 knife4j:
   enable: ${KNIFE4J_ENABLE:false}
   setting:
