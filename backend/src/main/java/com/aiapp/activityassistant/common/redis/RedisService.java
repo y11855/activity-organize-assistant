@@ -5,6 +5,7 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
+import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * Redis 操作工具类：缓存读写、过期、原子抢占（幂等/分布式锁）。
@@ -20,6 +21,21 @@ public class RedisService {
     public static final String KEY_PREFIX = "activity:";
 
     private final RedisTemplate<String, Object> redisTemplate;
+
+    /**
+     * 过期时间加 ±10% 随机抖动（缓存雪崩防护）。
+     *
+     * 同一批活动如果都在同一秒写入缓存，固定 TTL 会让它们在同一秒集中失效，
+     * 瞬间的并发回源就会压到数据库上；抖动把这些过期时间打散。
+     */
+    public static Duration jitter(Duration timeout) {
+        long millis = timeout.toMillis();
+        if (millis <= 10) {
+            return timeout;
+        }
+        long offset = ThreadLocalRandom.current().nextLong(-millis / 10, millis / 10 + 1);
+        return Duration.ofMillis(millis + offset);
+    }
 
     /** 写入缓存（不带过期时间） */
     public void set(String key, Object value) {

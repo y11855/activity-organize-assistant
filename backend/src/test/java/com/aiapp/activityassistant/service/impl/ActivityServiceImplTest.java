@@ -544,7 +544,8 @@ class ActivityServiceImplTest {
         assertEquals(List.of("张三", "wangwu"), vo.getMemberNames());
         assertEquals(1, vo.getMaterials().size());
         assertEquals(1, vo.getTasks().size());
-        verify(redisService).set("cache:activity:detail:1", vo, Duration.ofMinutes(2));
+        // 回填时 TTL 带 ±10% 抖动，具体值由 RedisService.jitter 决定，这里只校验写入并带过期时间
+        verify(redisService).set(eq("cache:activity:detail:1"), eq(vo), any(Duration.class));
     }
 
     @Test
@@ -962,15 +963,57 @@ class ActivityServiceImplTest {
     }
 
     @Test
-    @DisplayName("活动详情不会向不存在或已取消的活动补建缓存")
+    @DisplayName("不存在的活动只穿透一次：校验失败即写入空值哨兵")
     void detailAndManageRejectMissingActivity() {
         when(activityMapper.selectById(1L)).thenReturn(null);
 
         assertEquals(ResultCode.NOT_FOUND.getCode(),
                 assertThrows(BusinessException.class, () -> service.detail(1L)).getCode());
-        verifyNoInteractions(redisService);
+        // 防穿透：不存在的 id 立刻被缓存成空值，后续请求不再查库
+        verify(redisService).set("cache:activity:detail:1", "__NULL__", Duration.ofSeconds(30));
         assertEquals(ResultCode.NOT_FOUND.getCode(),
                 assertThrows(BusinessException.class, () -> service.checkManage(1L, "activity:manage")).getCode());
+    }
+
+    @Test
+    @DisplayName("命中空值哨兵时直接按不存在处理，一次库都不查")
+    void detailUsesNullCacheForMissingActivity() {
+        when(redisService.get("cache:activity:detail:1")).thenReturn("__NULL__");
+
+        assertEquals(ResultCode.NOT_FOUND.getCode(),
+                assertThrows(BusinessException.class, () -> service.detail(1L)).getCode());
+        verify(activityMapper, never()).selectById(1L);
+    }
+
+    @Test
+    @DisplayName("热点缓存重建期间，抢不到锁的请求等待并复用他人重建好的缓存")
+    void detailWaitsForRebuildWhenLockHeldByOthers() {
+        Activity activity = activity(1L, CURRENT_USER_ID, null);
+        when(activityMapper.selectById(1L)).thenReturn(activity);
+        ActivityVO rebuilt = new ActivityVO();
+        rebuilt.setCreatorName("发起人");
+        rebuilt.setMemberIds(List.of(CURRENT_USER_ID));
+        // 前两次读缓存都未命中（哨兵检查 + 正常读取），等待期间其他请求已回填
+        when(redisService.get("cache:activity:detail:1")).thenReturn(null, null, rebuilt);
+        when(redisService.setIfAbsent(anyString(), anyString(), any())).thenReturn(false);
+
+        ActivityVO vo = service.detail(1L);
+
+        assertSame(rebuilt, vo);
+        // 只在权限校验时查了一次库，没有进入回源重建
+        verify(activityMapper).selectById(1L);
+        verify(redisService, never()).set(eq("cache:activity:detail:1"), any(ActivityVO.class), any(Duration.class));
+    }
+
+    @Test
+    @DisplayName("缓存 TTL 抖动落在基准值的 ±10% 以内")
+    void cacheTtlJitterStaysWithinTenPercent() {
+        Duration base = Duration.ofMinutes(2);
+        for (int i = 0; i < 200; i++) {
+            long millis = RedisService.jitter(base).toMillis();
+            assertTrue(millis >= base.toMillis() * 9 / 10 && millis <= base.toMillis() * 11 / 10,
+                    "抖动超出 ±10%: " + millis);
+        }
     }
 
     @Test

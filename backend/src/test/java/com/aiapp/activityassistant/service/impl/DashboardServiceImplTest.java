@@ -110,7 +110,8 @@ class DashboardServiceImplTest {
         assertEquals(7, result.getRegistrationTrend().size());
         assertEquals(1, result.getRecentEvents().size());
         assertEquals("报名", result.getRecentEvents().get(0).getType());
-        verify(redisService).set(eq("dashboard:overview:1"), eq(result), eq(Duration.ofSeconds(30)));
+        // 概览缓存 TTL 带 ±10% 抖动（防雪崩），这里只校验写入并带过期时间
+        verify(redisService).set(eq("dashboard:overview:1"), eq(result), any(Duration.class));
     }
 
     @Test

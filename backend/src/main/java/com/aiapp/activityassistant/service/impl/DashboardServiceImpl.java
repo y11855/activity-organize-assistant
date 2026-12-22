@@ -67,7 +67,7 @@ public class DashboardServiceImpl implements DashboardService {
                 }
                 DashboardOverviewVO vo = build(userId);
                 // 缓存概览，30 秒过期
-                redisService.set(CACHE_KEY + userId, vo, CACHE_TTL);
+                redisService.set(CACHE_KEY + userId, vo, RedisService.jitter(CACHE_TTL));
                 return vo;
         }
 

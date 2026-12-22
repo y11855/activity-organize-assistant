@@ -76,6 +76,16 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     private static final String DETAIL_CACHE_KEY = "cache:activity:detail:";
     /** 详情缓存有效期 2 分钟，兜底 Agent 异步编排期间的短暂不一致 */
     private static final Duration DETAIL_CACHE_TTL = Duration.ofMinutes(2);
+    /** 空值哨兵：把“这条活动不存在”也缓存下来，防止同一个 id 反复穿透到数据库 */
+    private static final String NULL_CACHE_MARKER = "__NULL__";
+    /** 空值缓存时长：远短于正常详情，活动后续被创建/恢复后能较快恢复可读 */
+    private static final Duration NULL_CACHE_TTL = Duration.ofSeconds(30);
+    /** 详情缓存重建锁：热点 key 过期时只放一个请求回源，其余等待（防击穿） */
+    private static final String DETAIL_LOCK_KEY = "lock:cache:activity:detail:";
+    private static final Duration DETAIL_LOCK_TTL = Duration.ofSeconds(3);
+    /** 抢锁失败方最多等待 3 × 50ms = 150ms，等不到再自行兜底查库 */
+    private static final int DETAIL_LOCK_RETRY = 3;
+    private static final long DETAIL_LOCK_WAIT_MILLIS = 50L;
 
     private final MaterialMapper materialMapper;
     private final TaskService taskService;
@@ -462,30 +472,142 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
     /**
      * 获取活动详情（含物料、任务与成员姓名），带 Redis 缓存。
      *
-     * 权限校验放在缓存读取之前，防止越权用户直接命中缓存绕过鉴权。
+     * 缓存三大问题在这里集中处理：
+     * 穿透——不存在的 id 缓存空值哨兵，只穿透一次；
+     * 击穿——重建缓存前抢 SET NX 锁，只放一个请求回源；
+     * 雪崩——回填时 TTL 加随机抖动，避免大批 key 同时过期。
      */
     @Override
     public ActivityVO detail(Long id) {
-        // 权限校验必须在缓存之前：创建人或参与成员才可访问
-        checkAccess(id);
+        String cacheKey = DETAIL_CACHE_KEY + id;
 
-        // 1. 先查 Redis 缓存
-        Object cached = redisService.get(DETAIL_CACHE_KEY + id);
-        if (cached instanceof ActivityVO vo) {
-            // 旧缓存可能缺少创建人昵称与成员 ID，缺失时按库补齐后再返回
-            if (vo.getCreatorName() == null || vo.getMemberIds() == null) {
-                Activity activity = getById(id);
-                if (activity != null) {
-                    vo.setCreatorName(resolveUserName(activity.getCreatorId()));
-                    vo.setMemberIds(mergeMemberIds(activity));
-                }
-            }
-            return vo;
+        // 0. 先看空值哨兵：不存在的 id 不再查库，也不再进入后续流程
+        if (NULL_CACHE_MARKER.equals(readCacheQuietly(cacheKey))) {
+            throw new BusinessException(ResultCode.NOT_FOUND);
         }
 
-        // 2. 缓存未命中，查库
+        // 权限校验必须在缓存之前：创建人或参与成员才可访问
+        checkAccessCachedNotFound(id, cacheKey);
+
+        // 1. 命中正常缓存直接返回
+        ActivityVO cached = readDetailCache(cacheKey);
+        if (cached != null) {
+            // 旧缓存可能缺少创建人昵称与成员 ID，缺失时按库补齐后再返回
+            if (cached.getCreatorName() == null || cached.getMemberIds() == null) {
+                Activity activity = getById(id);
+                if (activity != null) {
+                    cached.setCreatorName(resolveUserName(activity.getCreatorId()));
+                    cached.setMemberIds(mergeMemberIds(activity));
+                }
+            }
+            return cached;
+        }
+
+        // 2. 未命中：抢到重建锁的请求回源；抢不到的短暂等待缓存重生，等不到再兜底查库
+        boolean locked = tryLockDetail(id);
+        try {
+            if (!locked) {
+                ActivityVO rebuilt = waitForRebuild(cacheKey);
+                if (rebuilt != null) {
+                    return rebuilt;
+                }
+            }
+            return loadAndCacheDetail(id, cacheKey);
+        } finally {
+            if (locked) {
+                redisService.delete(DETAIL_LOCK_KEY + id);
+            }
+        }
+    }
+
+    /**
+     * 权限校验，并把“活动不存在”写进缓存。
+     *
+     * 因为 {@link #checkAccess} 在活动缺失时就抛 NOT_FOUND，空值缓存只能挂在这里，
+     * 否则同一个不存在的 id 每次请求都会查一次库。
+     */
+    private void checkAccessCachedNotFound(Long id, String cacheKey) {
+        try {
+            checkAccess(id);
+        } catch (BusinessException e) {
+            if (ResultCode.NOT_FOUND.getCode().equals(e.getCode())) {
+                writeCacheQuietly(cacheKey, NULL_CACHE_MARKER, NULL_CACHE_TTL);
+            }
+            throw e;
+        }
+    }
+
+    /**
+     * 读详情缓存：null 表示未命中需要回源；命中空值哨兵直接按不存在处理。
+     */
+    private ActivityVO readDetailCache(String cacheKey) {
+        Object cached = readCacheQuietly(cacheKey);
+        if (cached instanceof ActivityVO vo) {
+            return vo;
+        }
+        if (NULL_CACHE_MARKER.equals(cached)) {
+            throw new BusinessException(ResultCode.NOT_FOUND);
+        }
+        return null;
+    }
+
+    /** 读缓存：Redis 不可用时返回 null 退化为查库，不让缓存故障演变成接口 500 */
+    private Object readCacheQuietly(String cacheKey) {
+        try {
+            return redisService.get(cacheKey);
+        } catch (Exception e) {
+            log.warn("[活动] 详情缓存读取失败，降级为查库 key={}", cacheKey, e);
+            return null;
+        }
+    }
+
+    /** 写缓存：失败只记录告警，不影响业务返回 */
+    private void writeCacheQuietly(String cacheKey, Object value, Duration ttl) {
+        try {
+            redisService.set(cacheKey, value, ttl);
+        } catch (Exception e) {
+            log.warn("[活动] 详情缓存写入失败 key={}", cacheKey, e);
+        }
+    }
+
+    /** 抢重建锁：SET NX EX，锁 3 秒自动过期避免死锁；Redis 异常时放弃互斥，保证可用性 */
+    private boolean tryLockDetail(Long id) {
+        try {
+            return redisService.setIfAbsent(DETAIL_LOCK_KEY + id,
+                    String.valueOf(System.currentTimeMillis()), DETAIL_LOCK_TTL);
+        } catch (Exception e) {
+            log.warn("[活动] 详情缓存锁获取失败，跳过互斥 id={}", id, e);
+            return true;
+        }
+    }
+
+    /** 抢锁失败方：短暂等待后重读缓存，最多等 150ms */
+    private ActivityVO waitForRebuild(String cacheKey) {
+        for (int i = 0; i < DETAIL_LOCK_RETRY; i++) {
+            try {
+                Thread.sleep(DETAIL_LOCK_WAIT_MILLIS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+            ActivityVO rebuilt = readDetailCache(cacheKey);
+            if (rebuilt != null) {
+                return rebuilt;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 回源查库并回填缓存（物料清单、任务列表在这里统一组装）。
+     *
+     * 活动不存在时写入空值哨兵，避免不存在的 id 反复打到数据库；
+     * 回填时 TTL 走随机抖动，避免大量活动同时过期。
+     */
+    private ActivityVO loadAndCacheDetail(Long id, String cacheKey) {
         Activity activity = getById(id);
         if (activity == null) {
+            writeCacheQuietly(cacheKey, NULL_CACHE_MARKER, NULL_CACHE_TTL);
             throw new BusinessException(ResultCode.NOT_FOUND);
         }
         ActivityVO vo = new ActivityVO();
@@ -513,8 +635,7 @@ public class ActivityServiceImpl extends ServiceImpl<ActivityMapper, Activity>
             return tvo;
         }).collect(Collectors.toList()));
 
-        // 3. 回填缓存
-        redisService.set(DETAIL_CACHE_KEY + id, vo, DETAIL_CACHE_TTL);
+        writeCacheQuietly(cacheKey, vo, RedisService.jitter(DETAIL_CACHE_TTL));
         return vo;
     }
 
