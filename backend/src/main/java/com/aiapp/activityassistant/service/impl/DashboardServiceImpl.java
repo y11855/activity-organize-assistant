@@ -62,6 +62,7 @@ public class DashboardServiceImpl implements DashboardService {
         @Override
         public DashboardOverviewVO overview(Long userId) {
                 Object cached = redisService.get(CACHE_KEY + userId);
+                // 判断取出来的类型是不是“大屏概览对象”
                 if (cached instanceof DashboardOverviewVO vo) {
                         return vo;
                 }

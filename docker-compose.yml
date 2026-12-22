@@ -1,9 +1,60 @@
-# 活动助手 - 一键启动编排
-# 默认启动 4 个容器：mysql / redis / backend / web
-# 需要全文搜索与事件总线时追加：docker compose --profile full up -d
-#   （ES 与 Kafka 在 application.yml 中均为可降级依赖，缺失时搜索走 MySQL LIKE、事件走同步兜底）
+# 活动助手 - 一键启动编排（干净环境可复现）
+# 默认启动 7 个容器：mysql / redis / backend-1 / backend-2 / web(Nginx) / elasticsearch / kafka
+#   - 两个后端实例由 Nginx 轮询分发，演示负载均衡与故障转移
+#   - 会话与验证码存 Redis，两个实例共享；上传目录共用命名卷；雪花 ID 用 WORKER_ID 区分
+#   - ES 提供全文搜索、Kafka 提供事件总线，两者在代码里都可降级，启动失败不影响其他功能
 
 name: activity-assistant
+
+# 两个后端实例共用的镜像、文件卷与启动依赖，避免复制两份
+# 镜像只在实例 1 上声明构建：两个服务共用同一个 tag，声明两次会让 compose 并发构建同一镜像而报错
+x-backend-common: &backend-common
+  image: aa-backend:1.0.0
+  restart: unless-stopped
+  volumes:
+    - aa-uploads:/opt/activity/uploads
+  depends_on:
+    mysql:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    elasticsearch:
+      condition: service_healthy
+    kafka:
+      condition: service_started
+
+# 两个后端实例共用的环境变量，WORKER_ID 在各服务里单独覆盖
+x-backend-env: &backend-env
+  SPRING_PROFILES_ACTIVE: dev
+  MYSQL_URL: jdbc:mysql://mysql:3306/activity_assistant?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+  MYSQL_USER: root
+  MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  # 全文搜索与事件总线：ES / Kafka 在代码中是可降级依赖，这里默认启动并等待它们就绪
+  KAFKA_SERVERS: ${KAFKA_SERVERS:-kafka:9092}
+  ES_URIS: ${ES_URIS:-http://elasticsearch:9200}
+  UPLOAD_DIR: /opt/activity/uploads
+  # Jasypt 主密钥：yml 中 ENC(...) 包裹的配置靠它解密
+  JASYPT_ENCRYPTOR_PASSWORD: ${JASYPT_ENCRYPTOR_PASSWORD}
+  # Druid 监控页密码，覆盖 yml 中的 ENC 默认值
+  DRUID_PASSWORD: ${DRUID_PASSWORD:-Admin@123}
+  # 允许跨域的前端来源，按实际访问地址修改
+  APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-http://localhost:8088}
+  # AI 生成活动策划/复盘：密钥只从 .env 注入，镜像内不存明文；留空则 AI 走降级
+  DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+  # 邮箱验证码登录：QQ 邮箱授权码，缺任一项则验证码邮件发不出去
+  MAIL_HOST: ${MAIL_HOST:-smtp.qq.com}
+  MAIL_PORT: ${MAIL_PORT:-465}
+  MAIL_USERNAME: ${MAIL_USERNAME:-}
+  MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+  # 会话与上传地址签名密钥：两个实例必须一致，否则请求落到另一实例时 Token 校验失败
+  JWT_SECRET: ${JWT_SECRET:-dev-only-jwt-secret-please-change-in-production-2026-32bytes}
+  APP_MEDIA_SIGN_SECRET: ${APP_MEDIA_SIGN_SECRET:-dev-only-media-sign-secret}
+  # 登录密码 RSA 加密的共享私钥（PKCS#8 Base64）：两个实例必须一致，
+  # 否则「公钥来自实例 1、登录请求落到实例 2」时会解密失败；留空则由各实例随机生成，仅适合单实例
+  LOGIN_RSA_KEY: ${LOGIN_RSA_KEY:-}
+  TZ: Asia/Shanghai
 
 services:
   mysql:
@@ -24,7 +75,7 @@ services:
       - aa-mysql-data:/var/lib/mysql
     ports:
       # 仅绑定本机，方便用 Navicat 排查，不对外暴露
-      - "127.0.0.1:13306:3306"
+      - "127.0.0.1:${MYSQL_PORT:-13306}:3306"
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
       interval: 10s
@@ -48,40 +99,25 @@ services:
       timeout: 3s
       retries: 10
 
-  backend:
+  # 应用服务器实例 1：雪花 ID 的 workerId = 1
+  backend-1:
+    <<: *backend-common
     build:
       context: ./backend
-    image: aa-backend:1.0.0
-    container_name: aa-backend
-    restart: unless-stopped
+    container_name: aa-backend-1
     environment:
-      SPRING_PROFILES_ACTIVE: dev
-      MYSQL_URL: jdbc:mysql://mysql:3306/activity_assistant?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-      MYSQL_USER: root
-      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-      REDIS_HOST: redis
-      REDIS_PORT: "6379"
-      # 默认 4 容器模式下 Kafka/ES 不存在。这里必须用可解析的地址（127.0.0.1），
-      # 用不存在的服务名会导致 InetAddress 解析失败、消费者构造抛异常并中断启动；
-      # 连接被拒绝则会被 max.block.ms 快速失败并降级。启用 full profile 时改 .env 里的值。
-      KAFKA_SERVERS: ${KAFKA_SERVERS:-127.0.0.1:9092}
-      ES_URIS: ${ES_URIS:-http://127.0.0.1:9200}
-      UPLOAD_DIR: /opt/activity/uploads
-      # Jasypt 主密钥：yml 中 ENC(...) 包裹的配置靠它解密
-      JASYPT_ENCRYPTOR_PASSWORD: ${JASYPT_ENCRYPTOR_PASSWORD}
-      # Druid 监控页密码，覆盖 yml 中的 ENC 默认值
-      DRUID_PASSWORD: ${DRUID_PASSWORD:-Admin@123}
-      # 允许跨域的前端来源，按实际访问地址修改
-      APP_CORS_ORIGINS: ${APP_CORS_ORIGINS:-http://localhost:8088}
-      TZ: Asia/Shanghai
-    volumes:
-      - aa-uploads:/opt/activity/uploads
-    depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+      <<: *backend-env
+      WORKER_ID: "1"
 
+  # 应用服务器实例 2：雪花 ID 的 workerId = 2，与实例 1 错开避免主键冲突
+  backend-2:
+    <<: *backend-common
+    container_name: aa-backend-2
+    environment:
+      <<: *backend-env
+      WORKER_ID: "2"
+
+  # Nginx：静态资源直出（动静分离）+ /api 反向代理到两个后端（负载均衡）
   web:
     build:
       context: ./frontend
@@ -91,13 +127,15 @@ services:
     ports:
       - "${WEB_PORT:-8088}:80"
     depends_on:
-      - backend
+      backend-1:
+        condition: service_healthy
+      backend-2:
+        condition: service_healthy
 
-  # ---------- 可选：全文搜索（约 1.2GB 镜像，按需启用） ----------
+  # ---------- 全文搜索：报名问卷页按活动标题/介绍/地点检索 ----------
   elasticsearch:
-    image: docker.elastic.co/elasticsearch/elasticsearch:8.10.4
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
     container_name: aa-es
-    profiles: ["full"]
     restart: unless-stopped
     environment:
       discovery.type: single-node
@@ -112,12 +150,10 @@ services:
       timeout: 5s
       retries: 20
       start_period: 60s
-
-  # ---------- 可选：事件总线（KRaft 单节点，无需 ZooKeeper） ----------
+  # ---------- 事件总线：业务事件异步驱动数据大屏刷新（KRaft 单节点，无需 ZooKeeper） ----------
   kafka:
     image: apache/kafka:3.7.1
     container_name: aa-kafka
-    profiles: ["full"]
     restart: unless-stopped
     environment:
       KAFKA_NODE_ID: "1"
@@ -132,6 +168,12 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 45s
 
 volumes:
   aa-mysql-data:

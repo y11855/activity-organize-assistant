@@ -67,4 +67,6 @@ backend/db/dump-local.sql
 # 本地导出的镜像与离线交付包：体积过大，不纳入版本库
 dist-images/
 activity-assistant-offline.zip
+活动助手-一键部署包.zip
 *.tar
+*.zip

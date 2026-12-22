@@ -36,10 +36,10 @@ public class ActivityEventPublisher {
      * 异步投递且不等待结果；Kafka 不可用或投递失败时降级为本地直接刷新大屏，
      * 因此调用方无需处理 MQ 异常。
      *
-     * @param type       事件类型，描述文案会写入消息体的 type 字段
-     * @param ownerId    大屏数据归属人（活动创建人），为空表示无需推送
-     * @param activityId 关联活动 ID，可为空
-     * @param content    大屏实时动态展示的内容摘要
+     * @param type
+     * @param ownerId
+     * @param activityId
+     * @param content
      */
     public void publish(ActivityEventType type, Long ownerId, Long activityId, String content) {
         if (ownerId == null) {
@@ -48,7 +48,7 @@ public class ActivityEventPublisher {
         Map<String, String> message = new LinkedHashMap<>();
         // 事件唯一标识：消费端据此做幂等去重，避免重复投递导致大屏动态重复
         message.put("eventId", UUID.randomUUID().toString());
-        // 存中文描述，大屏实时动态可直接展示
+        // 存中文描述
         message.put("type", type.getDescription());
         message.put("ownerId", String.valueOf(ownerId));
         // 存关联活动 ID，为空表示无关联活动，大屏实时动态可直接展示
@@ -61,7 +61,6 @@ public class ActivityEventPublisher {
             kafkaTemplate.send(TOPIC, String.valueOf(ownerId), payload)
                     .whenComplete((result, ex) -> {
                         if (ex != null) {
-                            // 异步投递失败同样降级本地刷新，避免大屏漏掉这次业务动作
                             log.warn("[事件] 投递失败，改为本地刷新大屏 type={}, ownerId={}", type, ownerId, ex);
                             dashboardService.recordEvent(ownerId, type.getDescription(), content);
                         }
